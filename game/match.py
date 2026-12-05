@@ -1,8 +1,10 @@
 """Duel rules. 5 cards each, 5 rounds, 5 stats drawn fairly from 11 and shown at the start.
-Each round both sides pick a card (hidden), each card plays once, higher score wins the round.
-One stablecoin trump per side per match boosts a card's score; it is used up.
+One of the 5 rounds, also drawn fairly and shown at the start, is "lowest wins".
+Each round both sides pick a card (hidden), each card plays once, and the real CoinGecko values are compared:
+higher wins (lower in the lowest wins round). Missing data always loses the round.
+One stablecoin trump per side per match makes a card's value better by its boost; it is used up.
 Most rounds won takes the match; equal rounds = draw, nobody wins.
-Card scores are frozen when the match starts."""
+Card values are frozen when the match starts. Players never see the 0 to 100 scores; only bots use them."""
 import itertools
 import json
 import random
@@ -47,6 +49,44 @@ def player_deck(con, pid, uids):
     return [{**data[r["coin_id"]], "uid": r["uid"], "mint_no": r["mint_no"]} for r in rows]
 
 
+def public(card):
+    """A card as players see it: real values only, no 0 to 100 scores."""
+    return {k: v for k, v in card.items() if k != "scores"}
+
+
+def card_value(raw, boost, low):
+    """The value compared in a round. A trump moves it the good way by boost (up, or down in a lowest wins round)."""
+    if raw is None:
+        return None
+    return raw - abs(raw) * boost if low else raw + abs(raw) * boost
+
+
+def round_winner(a, b, low):
+    """0, 1 or None (tie). Missing data always loses."""
+    if a is None and b is None:
+        return None
+    if a is None:
+        return 1
+    if b is None:
+        return 0
+    if a == b:
+        return None
+    return 0 if (a < b if low else a > b) else 1
+
+
+def _eff(card, stat, low):
+    """Bots: how good a card is this round, 0 to 100 (-1 for missing data)."""
+    if card["raw"][stat] is None:
+        return -1
+    return 100 - card["scores"][stat] if low else card["scores"][stat]
+
+
+def _demo_cards(con, ids, uid0):
+    data = _cards(con, ids)
+    picked = [i for i in ids if i in data]
+    return [{**data[c], "uid": uid0 + n, "mint_no": None} for n, c in enumerate(picked)]
+
+
 def bot_deck(con, h):
     lists = pulls.tier_lists(con, pool_day(con))
     ids = [i for t in rules.TIERS for i in lists[t]]
@@ -69,9 +109,9 @@ class Side:
 
 
 class Match:
-    def __init__(self, match_id, day, stats, sides, blockhash, tutorial=False):
+    def __init__(self, match_id, day, stats, sides, blockhash, tutorial=False, low_round=None, demo=False):
         self.id, self.day, self.stats, self.sides, self.blockhash = match_id, day, stats, sides, blockhash
-        self.tutorial = tutorial
+        self.tutorial, self.low_round, self.demo = tutorial, low_round, demo
         self.round = 0
         self.pending = [None, None]   # (uid, use_trump)
         self.log = []                 # one dict per finished round
@@ -94,19 +134,24 @@ class Match:
         """Timeout: a random card from hand, no trump."""
         self.pending[i] = (secrets.choice(self.sides[i].hand())["uid"], False)
 
+    def plan(self, i):
+        """Best card for each remaining round: the most total score (score = chance to beat a random card)."""
+        hand, rounds = self.sides[i].hand(), range(self.round, rules.ROUNDS)
+        best = max(itertools.permutations(hand),
+                   key=lambda perm: sum(_eff(c, self.stats[r], r == self.low_round) for c, r in zip(perm, rounds)))
+        return {r: c["uid"] for r, c in zip(rounds, best)}
+
     def bot_pick(self, i):
-        side, stat = self.sides[i], self.stats[self.round]
+        side, stat, low = self.sides[i], self.stats[self.round], self.round == self.low_round
         hand = side.hand()
         if side.bot == "easy":
             uid = secrets.choice(hand)["uid"]
         elif side.bot == "medium":
-            best = max(hand, key=lambda c: c["scores"][stat])
+            best = max(hand, key=lambda c: _eff(c, stat, low))
             uid = best["uid"] if secrets.randbelow(100) >= 30 else secrets.choice(hand)["uid"]
-        else:  # hard: plan all rounds at the start to get the most total score (score = chance to beat a random card)
+        else:  # hard: plan all rounds at the start
             if side.plan is None:
-                stats = self.stats[self.round:]
-                best = max(itertools.permutations(hand), key=lambda perm: sum(c["scores"][s] for c, s in zip(perm, stats)))
-                side.plan = {self.round + k: c["uid"] for k, c in enumerate(best)}
+                side.plan = self.plan(i)
             uid = side.plan[self.round]
         self.pending[i] = (uid, False)
 
@@ -115,8 +160,8 @@ class Match:
 
     # ----- resolve -----
     def resolve(self):
-        stat = self.stats[self.round]
-        result = {"round": self.round + 1, "stat": stat, "cards": []}
+        stat, low = self.stats[self.round], self.round == self.low_round
+        result = {"round": self.round + 1, "stat": stat, "low": low, "cards": []}
         values = []
         for i, side in enumerate(self.sides):
             uid, use_trump = self.pending[i]
@@ -126,12 +171,12 @@ class Match:
             if use_trump:
                 boost = side.trump["boost"]
                 side.trump_used = True
-            value = round(card["scores"][stat] * (1 + boost), 2)
+            value = card_value(card["raw"][stat], boost, low)
             values.append(value)
             result["cards"].append({"uid": uid, "coin_id": card["coin_id"], "symbol": card["symbol"], "image": card["image"],
-                                    "score": card["scores"][stat], "raw": card["raw"][stat], "boost": boost, "value": value,
+                                    "raw": card["raw"][stat], "boost": boost, "value": value,
                                     "trump": side.trump["symbol"] if use_trump else None, "traits": card["traits"]})
-        result["winner"] = 0 if values[0] > values[1] else 1 if values[1] > values[0] else None
+        result["winner"] = round_winner(values[0], values[1], low)
         self.log.append(result)
         self.pending = [None, None]
         self.round += 1
@@ -155,13 +200,18 @@ class Match:
     # ----- view -----
     def view(self, i):
         me, opp = self.sides[i], self.sides[1 - i]
+        coach = None
+        if self.demo and not self.finished:
+            coach = self.plan(i)[self.round]
         return {
             "id": self.id, "you": i, "stats": self.stats, "round": self.round, "tutorial": self.tutorial,
+            "low_round": self.low_round, "demo": self.demo, "coach": coach,
             "score": self.score(), "log": self.log, "finished": self.finished, "forfeit": self.forfeit,
             "winner": self.winner if self.winner in (None, "draw") else ("you" if self.winner == i else "opponent"),
             "waiting_for_opponent": self.pending[i] is not None and self.pending[1 - i] is None,
-            "me": {"name": me.name, "hand": me.hand(), "deck": me.deck, "trump": me.trump, "trump_used": me.trump_used},
-            "opponent": {"name": opp.name, "bot": opp.bot, "deck": opp.deck if rules.SHOW_OPPONENT_DECK else None,
+            "me": {"name": me.name, "hand": [public(c) for c in me.hand()], "deck": [public(c) for c in me.deck],
+                   "trump": me.trump, "trump_used": me.trump_used},
+            "opponent": {"name": opp.name, "bot": opp.bot, "deck": [public(c) for c in opp.deck] if rules.SHOW_OPPONENT_DECK else None,
                          "played": sorted(opp.played), "has_trump": bool(opp.trump and not opp.trump_used)},
         }
 
@@ -177,6 +227,7 @@ def new_match(con, sides_in, match_id=None):
     blockhash, _ = fair.latest_blockhash()
     h = fair.digest(seed, blockhash, "match", match_id)
     stats = fair.draw_stats(h, STAT_KEYS)
+    low_round = fair.number(h, 1) % rules.ROUNDS
     sides = []
     tutorial = False
     for s in sides_in:
@@ -200,12 +251,24 @@ def new_match(con, sides_in, match_id=None):
     con.execute("INSERT INTO matches (id, day, p1, p2, bot_level, stats, blockhash) VALUES (?,?,?,?,?,?,?)",
                 (match_id, day, sides[0].pid, sides[1].pid, bot, json.dumps(stats), blockhash))
     con.commit()
-    return Match(match_id, day, stats, sides, blockhash, tutorial)
+    return Match(match_id, day, stats, sides, blockhash, tutorial, low_round)
+
+
+def demo_match(con, pid, name):
+    """Guided practice: fixed famous cards vs an easy bot, coach tips each round. No energy, no rewards, not saved."""
+    me = Side(pid, name, _demo_cards(con, rules.DEMO_DECK, 900_001))
+    bot = Side("bot:easy", "Coach Bot", _demo_cards(con, rules.DEMO_BOT_DECK, -1_000), bot="easy")
+    if len(me.deck) != rules.DECK_SIZE or len(bot.deck) != rules.DECK_SIZE:
+        raise economy.GameError("demo cards are missing from today's pool")
+    return Match("demo-" + secrets.token_hex(6), today(), list(rules.DEMO_STATS), [me, bot], None,
+                 low_round=rules.DEMO_LOW_ROUND, demo=True)
 
 
 def finish(con, match):
     """Save the result and pay rewards: Gems for a win, a chance at a card, used trumps removed."""
     rewards = {0: {}, 1: {}}
+    if match.demo:
+        return rewards
     seed, _ = fair.day_seed(con, match.day)
     for i, side in enumerate(match.sides):
         if side.bot:

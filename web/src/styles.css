@@ -137,3 +137,23 @@ th, td { text-align: left; padding: 6px; border-bottom: 1px solid var(--line); }
   .meters { margin-left: 0; }
   table { display: block; overflow-x: auto; }
 }
+
+/* real values instead of scores */
+.vals { width: 100%; display: grid; gap: 2px; margin-top: 4px; }
+.val { display: flex; justify-content: space-between; gap: 6px; font-size: .7em; }
+.val span { color: var(--muted); white-space: nowrap; }
+.val em { font-style: normal; font-weight: 600; text-align: right; white-space: nowrap; }
+.val.hl span { color: var(--accent); }
+.focus b { font-size: 1.5rem; }
+.nodata { color: var(--red) !important; opacity: .8; }
+/* lowest wins round */
+.chip.low { border-color: #ff9f43; color: #ff9f43; }
+.chip.low.now { background: #ff9f4322; }
+.warn { background: #2a1d0e; border: 1px solid #ff9f43; color: #ffc58a; padding: 8px 12px; border-radius: 10px; font-weight: 600; }
+.lowword { color: #ff9f43; }
+/* guided demo */
+.card.coach { outline: 3px dashed var(--accent); outline-offset: 2px; }
+.coach-badge { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); background: var(--accent); color: #000; font-weight: 700; }
+.coachbox { background: #17210f; border: 1px solid var(--accent); border-radius: 12px; padding: 10px 14px; }
+.coachbox p { margin: 4px 0; }
+.invite { border-color: var(--accent); }

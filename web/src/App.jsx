@@ -10,6 +10,7 @@ export default function App({ ready, authed, login, logout, dev }) {
   const [rules, setRules] = useState(null)
   const [reveal, setReveal] = useState(null) // {title, cards}
   const [err, setErr] = useState('')
+  const [demo, setDemo] = useState(false) // start the guided practice when the Battle tab opens
 
   const refresh = useCallback(async () => {
     try { setMe(await api('/me')) } catch (e) { setErr(e.message) }
@@ -29,7 +30,8 @@ export default function App({ ready, authed, login, logout, dev }) {
     try { await fn(...a) } catch (e) { setErr(e.message) }
     refresh()
   }
-  const ctx = { me, rules, refresh, run, setReveal, setTab }
+  const startDemo = () => { setDemo(true); setTab('Battle') }
+  const ctx = { me, rules, refresh, run, setReveal, setTab, startDemo }
 
   if (!ready) return <div className="splash">Loading…</div>
   if (!authed) return <Landing login={login} rules={rules} dev={dev} />
@@ -56,13 +58,13 @@ export default function App({ ready, authed, login, logout, dev }) {
           <>
             {tab === 'Home' && <Home {...ctx} />}
             {tab === 'Collection' && <Collection {...ctx} />}
-            {tab === 'Battle' && <Battle {...ctx} />}
+            {tab === 'Battle' && <Battle {...ctx} demo={demo} setDemo={setDemo} />}
             {tab === 'Shop' && <Shop {...ctx} />}
             {tab === 'Quests' && <Quests {...ctx} />}
             {tab === 'Ranks' && <Ranks />}
             {tab === 'Profile' && <Profile {...ctx} />}
             {tab === 'Fair' && <Fair />}
-            {tab === 'How to play' && <HowTo rules={rules} />}
+            {tab === 'How to play' && <HowTo rules={rules} startDemo={startDemo} />}
           </>
         )}
       </main>
@@ -92,19 +94,20 @@ function Footer() {
   return (
     <footer>
       <div>Data provided by <a href="https://www.coingecko.com" target="_blank" rel="noreferrer">CoinGecko</a>. On-chain data provided by <a href="https://www.geckoterminal.com" target="_blank" rel="noreferrer">GeckoTerminal</a>.</div>
-      <div className="muted">Just a game: cards and Gems have no value and can't be transferred. Nothing here is financial advice. Missing data from CoinGecko counts as 0 for that stat.</div>
+      <div className="muted">Just a game: cards and Gems have no value and can't be transferred. Nothing here is financial advice. Missing data from CoinGecko always loses that round.</div>
     </footer>
   )
 }
 
 // ---------- cards ----------
 
-export function Card({ card, rules, focus, onClick, selected, dim, small, highlight }) {
+export function Card({ card, rules, focus, onClick, selected, dim, small, highlight, coach }) {
   if (!card) return null
   const stats = rules ? Object.keys(rules.stats) : []
   const glow = card.pulled_tier && card.tier && card.pulled_tier !== card.tier
   return (
-    <div className={`card tier-${card.tier} ${small ? 'small' : ''} ${selected ? 'sel' : ''} ${dim ? 'dim' : ''} ${onClick ? 'click' : ''}`} onClick={onClick}>
+    <div className={`card tier-${card.tier} ${small ? 'small' : ''} ${selected ? 'sel' : ''} ${coach ? 'coach' : ''} ${dim ? 'dim' : ''} ${onClick ? 'click' : ''}`} onClick={onClick}>
+      {coach && <div className="badge coach-badge">Coach pick</div>}
       <div className="card-top">
         <span className="tier">{TIER_LABEL[card.tier]}</span>
         {card.mint_no && <span className="mint">#{card.mint_no}</span>}
@@ -114,20 +117,18 @@ export function Card({ card, rules, focus, onClick, selected, dim, small, highli
       {!small && <div className="name">{card.name}</div>}
       {card.delisted && <div className="badge red">Delisted</div>}
       {glow && <div className="badge">Pulled as {TIER_LABEL[card.pulled_tier]}</div>}
-      {focus && card.scores && (
+      {focus && card.raw && (
         <div className="focus">
-          <b>{card.scores[focus]}</b>
+          <b className={card.raw[focus] == null ? 'nodata' : ''}>{rawLabel(focus, card.raw[focus])}</b>
           <span>{rules?.stats[focus]?.label}</span>
-          <small>{rawLabel(focus, card.raw?.[focus])}</small>
         </div>
       )}
-      {!small && !focus && card.scores && (
-        <div className="bars">
+      {!small && !focus && card.raw && (
+        <div className="vals">
           {stats.map((s) => (
-            <div key={s} className={`bar ${highlight?.includes(s) ? 'hl' : ''}`} title={`${rules.stats[s].help}: ${rawLabel(s, card.raw?.[s])}`}>
+            <div key={s} className={`val ${highlight?.includes(s) ? 'hl' : ''}`} title={rules.stats[s].help}>
               <span>{rules.stats[s].label}</span>
-              <i style={{ width: `${card.scores[s]}%` }} />
-              <em>{card.scores[s]}</em>
+              <em className={card.raw[s] == null ? 'nodata' : ''}>{rawLabel(s, card.raw[s])}</em>
             </div>
           ))}
         </div>
@@ -157,7 +158,7 @@ function Reveal({ title, cards, rules, onClose }) {
 
 // ---------- home ----------
 
-function Home({ me, rules, run, setReveal, setTab }) {
+function Home({ me, rules, run, setReveal, setTab, startDemo }) {
   const claim = run(async () => {
     const r = await api('/claim', {})
     if (r.streak_card) setReveal({ title: `Day ${r.streak} streak reward`, cards: [r.streak_card] })
@@ -165,6 +166,13 @@ function Home({ me, rules, run, setReveal, setTab }) {
   const pack = run(async () => setReveal({ title: 'Pack opened', cards: await api('/shop/pack', {}) }))
   return (
     <div className="home">
+      {!localStorage.getItem('demoDone') && (
+        <section className="panel invite">
+          <h2>New here? Try a guided practice</h2>
+          <p>Play one free match with famous cards and a coach who explains every round. No energy, no risk.</p>
+          <button className="cta" onClick={startDemo}>Start practice</button>
+        </section>
+      )}
       <section className="panel">
         <h2>Daily claim</h2>
         <p>{me.claimed_today ? 'Claimed today. Come back tomorrow to keep your streak.' : `Claim ${rules?.numbers.DAILY_GEMS} Gems and keep your streak alive.`}</p>
@@ -216,7 +224,7 @@ function Collection({ rules }) {
 
 // ---------- battle ----------
 
-function Battle({ me, rules, refresh }) {
+function Battle({ me, rules, refresh, demo, setDemo }) {
   const cards = useCollection([])
   const [deck, setDeck] = useState([])
   const [trump, setTrump] = useState('')
@@ -236,6 +244,7 @@ function Battle({ me, rules, refresh }) {
       if (!alive) return
       const s = new WebSocket(url)
       ws.current = s
+      s.onopen = () => { if (demo) { setDemo(false); s.send(JSON.stringify({ type: 'demo' })) } }
       s.onmessage = (ev) => {
         const msg = JSON.parse(ev.data)
         if (msg.type === 'queued') setPhase('queued')
@@ -253,7 +262,7 @@ function Battle({ me, rules, refresh }) {
   const send = (m) => ws.current?.readyState === 1 && ws.current.send(JSON.stringify(m))
   const playable = (cards || []).filter((c) => !c.delisted)
   const toggle = (uid) => setDeck((d) => d.includes(uid) ? d.filter((x) => x !== uid) : d.length < 5 ? [...d, uid] : d)
-  const autoDeck = () => setDeck([...playable].sort((a, b) => sum(b) - sum(a)).slice(0, 5).map((c) => c.uid))
+  const autoDeck = () => setDeck([...playable].sort((a, b) => TIER_RANK[a.tier] - TIER_RANK[b.tier] || b.uid - a.uid).slice(0, 5).map((c) => c.uid))
 
   if (!cards || !rules) return <p className="muted">Loading…</p>
 
@@ -262,7 +271,8 @@ function Battle({ me, rules, refresh }) {
       <div>
         <div className="row">
           <h2>Build your deck ({deck.length}/5)</h2>
-          <button className="ghost" onClick={autoDeck}>Auto pick</button>
+          <button className="ghost" onClick={autoDeck} title="Picks your 5 rarest cards">Auto pick</button>
+          <button className="ghost" onClick={() => send({ type: 'demo' })} title="Free match with a coach. No energy, no rewards.">Guided practice</button>
           {me.stables.length > 0 && (
             <select value={trump} onChange={(e) => setTrump(e.target.value)} title="Stablecoin trump: boosts one card once, then it's used up">
               <option value="">No trump</option>
@@ -284,6 +294,7 @@ function Battle({ me, rules, refresh }) {
 
   const st = state
   const stat = st.stats[Math.min(st.round, st.stats.length - 1)]
+  const low = st.round === st.low_round && !st.finished
   const mine = st.me.hand
   const iPicked = st.waiting_for_opponent
   return (
@@ -291,7 +302,7 @@ function Battle({ me, rules, refresh }) {
       <div className="scorebar">
         <span>You <b>{st.score[st.you]}</b></span>
         <div className="stats">
-          {st.stats.map((s, i) => <span key={s} className={`chip ${i === st.round && !st.finished ? 'now' : ''} ${i < st.round ? 'done' : ''}`}>{i + 1}. {rules.stats[s].label}</span>)}
+          {st.stats.map((s, i) => <span key={s} className={`chip ${i === st.round && !st.finished ? 'now' : ''} ${i < st.round ? 'done' : ''} ${i === st.low_round ? 'low' : ''}`} title={i === st.low_round ? 'Lowest value wins this round' : 'Highest value wins'}>{i + 1}. {rules.stats[s].label}{i === st.low_round ? ' ↓ lowest' : ''}</span>)}
         </div>
         <span><b>{st.score[1 - st.you]}</b> {st.opponent.name}</span>
       </div>
@@ -303,7 +314,7 @@ function Battle({ me, rules, refresh }) {
       )}
       {last && (
         <div className="flip">
-          <h3>Round {last.round}: {rules.stats[last.stat].label}</h3>
+          <h3>Round {last.round}: {rules.stats[last.stat].label}{last.low ? ' (lowest wins)' : ''}</h3>
           <div className="vs">
             <Flip c={last.cards[st.you]} win={last.winner === st.you} stat={last.stat} />
             <span>vs</span>
@@ -315,23 +326,26 @@ function Battle({ me, rules, refresh }) {
       {phase === 'end' ? (
         <div className="panel center">
           <h2>{st.winner === 'you' ? 'You win!' : st.winner === 'draw' ? 'Draw: nobody wins' : 'You lose'}</h2>
+          {st.demo && <p>Practice done. Now build your own deck of 5 and play for real: wins pay {rules.numbers.WIN_GEMS} Gems and a chance at a free card.</p>}
           {rewards?.gems && <p>+{rewards.gems} 💎</p>}
           {rewards?.card && <><p>Card drop!</p><Card card={rewards.card} rules={rules} /></>}
-          <button className="cta" onClick={() => { setPhase('build'); setState(null); setLast(null) }}>Play again</button>
+          <button className="cta" onClick={() => { if (st.demo) localStorage.setItem('demoDone', '1'); setPhase('build'); setState(null); setLast(null) }}>{st.demo ? 'Build my deck' : 'Play again'}</button>
         </div>
       ) : (
         <>
           <div className="row">
-            <h3>Round {st.round + 1}: play your best {rules.stats[stat].label} card</h3>
-            <Timer key={st.round} start={clock} seconds={rules.numbers.PICK_SECONDS} />
+            <h3>Round {st.round + 1}: {low ? <>play your <span className="lowword">LOWEST</span></> : 'play your best'} {rules.stats[stat].label} card</h3>
+            <Timer key={st.round} start={clock} seconds={st.demo ? rules.numbers.DEMO_PICK_SECONDS : rules.numbers.PICK_SECONDS} />
             {st.me.trump && !st.me.trump_used && (
               <label className="toggle"><input type="checkbox" checked={useTrump} onChange={(e) => setUseTrump(e.target.checked)} /> Trump {st.me.trump.symbol} +{st.me.trump.boost * 100}%</label>
             )}
-            <button className="ghost" onClick={() => send({ type: 'leave' })}>Leave (counts as a loss)</button>
+            <button className="ghost" onClick={() => send({ type: 'leave' })}>{st.demo ? 'Quit practice' : 'Leave (counts as a loss)'}</button>
           </div>
+          {low && <div className="warn">↓ Lowest wins this round: the smallest {rules.stats[stat].label} value takes it. Missing data still loses.</div>}
+          {st.demo && st.coach && !iPicked && <Coach st={st} rules={rules} />}
           <p className="muted small">{rules.stats[stat].help}. {iPicked ? 'Waiting for opponent…' : 'Pick a card.'}</p>
           <div className="grid hand">
-            {mine.map((c) => <Card key={c.uid} card={c} rules={rules} focus={stat} onClick={iPicked ? undefined : () => send({ type: 'pick', uid: c.uid, trump: useTrump })} />)}
+            {mine.map((c) => <Card key={c.uid} card={c} rules={rules} focus={stat} coach={st.demo && !iPicked && c.uid === st.coach} onClick={iPicked ? undefined : () => send({ type: 'pick', uid: c.uid, trump: useTrump })} />)}
           </div>
           <Emotes me={me} rules={rules} send={send} />
         </>
@@ -340,15 +354,37 @@ function Battle({ me, rules, refresh }) {
   )
 }
 
-const sum = (c) => Object.values(c.scores || {}).reduce((a, b) => a + b, 0)
+const TIER_RANK = { legendary: 0, epic: 1, rare: 2, uncommon: 3, common: 4 }
+
+function Coach({ st, rules }) {
+  const stat = st.stats[st.round]
+  const label = rules.stats[stat].label
+  const low = st.round === st.low_round
+  const card = st.me.hand.find((c) => c.uid === st.coach)
+  const intro = [
+    'Both of you pick a card at the same time, and each card plays only once. Their 5 cards are shown on top, so you can guess what they will play.',
+    'Plan ahead: the 5 stats for this match are in the bar at the top. Keep each card for the stat it is best at.',
+    'Some rounds are close. If you can\'t win a round, play your weakest card there and save the strong ones.',
+    'Watch out: this round is flipped. The LOWEST value wins, so a small number is good here.',
+    'Last round: one card left, so it plays itself.',
+  ][st.round] || ''
+  return (
+    <div className="coachbox">
+      <b>Coach</b>
+      <p>{intro}</p>
+      <p>This round is <b>{label}</b>: {rules.stats[stat].help.charAt(0).toLowerCase() + rules.stats[stat].help.slice(1)}. {low ? 'Lowest wins.' : 'Highest wins.'}</p>
+      {card && <p>My pick: <b>{card.symbol}</b> with {rawLabel(stat, card.raw[stat])}. It's marked in your hand.</p>}
+    </div>
+  )
+}
 
 function Flip({ c, win, stat }) {
   return (
     <div className={`flipcard ${win ? 'win' : ''}`}>
       <img src={c.image} alt="" />
       <b>{c.symbol}</b>
-      <div className="big">{c.value}</div>
-      <small>{rawLabel(stat, c.raw)}{c.trump ? ` · ${c.trump} +${c.boost * 100}%` : ''}</small>
+      <div className={`big ${c.value == null ? 'nodata' : ''}`}>{rawLabel(stat, c.value)}</div>
+      {c.trump && <small>{rawLabel(stat, c.raw)} · {c.trump} +{c.boost * 100}%</small>}
     </div>
   )
 }
@@ -527,25 +563,27 @@ function Fair() {
   )
 }
 
-function HowTo({ rules }) {
+function HowTo({ rules, startDemo }) {
   if (!rules) return null
   const n = rules.numbers
   return (
     <div className="howto">
       <section className="panel">
         <h2>How to play</h2>
+        <p><button className="cta" onClick={startDemo}>Play the guided practice</button> <span className="muted">Free, with a coach. No energy, no rewards.</span></p>
         <ol>
           <li>Every Solana token listed on CoinGecko is a card. Rarity comes from how big it ever got and how many people watch it on CoinGecko.</li>
           <li>Build a deck of {n.DECK_SIZE} cards. Each battle draws {n.ROUNDS} stats at random and shows them all at the start.</li>
-          <li>Each round, both players pick a card at the same time. Higher score on that round's stat wins. Each card plays once.</li>
+          <li>Each round, both players pick a card at the same time. The real CoinGecko values are compared: higher wins. Each card plays once.</li>
+          <li>One round per match is flipped and marked ↓ lowest: the smallest value wins it. You see which one at the start.</li>
           <li>Win more rounds to win the match ({n.WIN_GEMS} Gems and a chance at a free card). Equal rounds is a draw.</li>
-          <li>Trumps: bring one stablecoin to boost one card once. It's used up.</li>
+          <li>Trumps: bring one stablecoin to make one card's value better once (+20% means 20% higher, or 20% lower in the lowest round). It's used up.</li>
           <li>Energy: {n.ENERGY_MAX} battles, full refill every {n.ENERGY_REFILL_HOURS} hours.</li>
         </ol>
       </section>
       <section className="panel">
         <h2>The {Object.keys(rules.stats).length} stats</h2>
-        <p className="muted">Scores are 0 to 100: where the token ranks against every other card today. Higher always wins. Missing data scores 0.</p>
+        <p className="muted">Values are real CoinGecko data, refreshed daily. Knowing the market is your edge. Missing data always loses the round.</p>
         <ul>{Object.entries(rules.stats).map(([k, s]) => <li key={k}><b>{s.label}</b>: {s.help}</li>)}</ul>
       </section>
     </div>

@@ -102,12 +102,35 @@ check(mt.sides[1].bot in ("easy", "medium", "hard") and mt.sides[0].trump["boost
 mt.bot_pick(1)
 mt.pick(0, mt.sides[0].hand()[0]["uid"], use_trump=True)
 r1 = mt.resolve()
-check(r1["cards"][0]["boost"] == 0.20 and r1["cards"][0]["value"] == round(r1["cards"][0]["score"] * 1.2, 2), "trump adds 20% to the score")
+raw1 = r1["cards"][0]["raw"]
+want = None if raw1 is None else (raw1 - abs(raw1) * 0.2 if r1["low"] else raw1 + abs(raw1) * 0.2)
+check(r1["cards"][0]["boost"] == 0.20 and r1["cards"][0]["value"] == want, "trump makes the real value 20% better")
+check("score" not in r1["cards"][0] and all("scores" not in c for c in mt.view(0)["me"]["hand"] + mt.view(0)["opponent"]["deck"]),
+      "players never see 0 to 100 scores")
+check(mt.low_round in range(rules.ROUNDS) and mt.view(0)["low_round"] == mt.low_round, "one lowest wins round, shown at the start")
 raises(lambda: mt.pick(0, mt.sides[0].hand()[0]["uid"], use_trump=True), "trump can't be used twice")
 mt.leave(0)
 check(mt.finished and mt.winner == 1, "leaving counts as a loss")
 m.finish(con, mt)
 check(con.execute("SELECT qty FROM stables WHERE pid = ? AND coin_id = 'usd-coin'", (A[0],)).fetchone()["qty"] == 0, "used trump is gone")
+
+# round rules on real values
+check(m.round_winner(5, 3, False) == 0 and m.round_winner(5, 3, True) == 1, "higher wins, lowest wins round flips it")
+check(m.round_winner(None, -90, False) == 1 and m.round_winner(None, 1, True) == 1 and m.round_winner(None, None, False) is None,
+      "missing data always loses")
+check(m.card_value(-10, 0.2, False) == -8 and m.card_value(-10, 0.2, True) == -12, "trump helps negative values the right way")
+
+# guided demo: free, coached, nothing saved
+gems, energy0, n_matches = economy.balance(con, A[0]), economy.energy(con, A[0])["energy"], con.execute("SELECT count(*) FROM matches").fetchone()[0]
+dm = m.demo_match(con, A[0], "A")
+v = dm.view(0)
+check(v["demo"] and v["low_round"] == rules.DEMO_LOW_ROUND and v["coach"] in {c["uid"] for c in v["me"]["hand"]}, "demo has a coach pick each round")
+while not dm.finished:
+    dm.pick(0, dm.view(0)["coach"])
+    dm.bot_pick(1)
+    dm.resolve()
+check(m.finish(con, dm) == {0: {}, 1: {}} and economy.balance(con, A[0]) == gems and economy.energy(con, A[0])["energy"] == energy0
+      and con.execute("SELECT count(*) FROM matches").fetchone()[0] == n_matches, "demo uses no energy, gives no rewards, saves nothing")
 
 # delisted card can't be played
 con.execute("UPDATE owned SET coin_id = 'not-a-real-coin' WHERE uid = ?", (deck[0],))

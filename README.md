@@ -34,7 +34,7 @@ Provably fair: each day's seed hash is public before any pack opens. A slot's re
 1. `rules.py`: every number (odds, prices, energy, rewards, trumps, cosmetics). Change here only.
 2. `pulls.py` + `fair.py`: provably fair pulls (packs, starter, streak cards, duel drops) with mint numbers.
 3. `economy.py`: players, Gems ledger (never transferable), daily claim and streaks, energy, shop, referrals, campaigns, titles, leaderboard.
-4. `match.py`: duel rules and the easy, medium and hard bots.
+4. `match.py`: duel rules, the easy, medium and hard bots, and the guided demo. Players see real CoinGecko values only; one round per match is "lowest wins"; missing data always loses. The 0 to 100 scores stay on the server for the bots.
 5. `server.py`: FastAPI REST + websocket for the queue and live duels; serves the web app.
 6. `test_game.py`: end to end checks (`.venv/bin/python -m game.test_game`).
 

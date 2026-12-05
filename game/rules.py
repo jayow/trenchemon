@@ -83,3 +83,10 @@ X_HANDLE = "playtrenchemon"
 
 # Show the opponent's 5 cards at the start (picks stay hidden each round). Adds strategy and mind games.
 SHOW_OPPONENT_DECK = True
+
+# Guided demo: free practice match with coach tips. No energy, no rewards, nothing saved.
+DEMO_DECK = ["bonk", "jupiter-exchange-solana", "dogwifcoin", "popcat", "moo-deng"]
+DEMO_BOT_DECK = ["raydium", "orca", "official-trump", "goatseus-maximus", "peanut-the-squirrel"]
+DEMO_STATS = ["holders", "age", "pump24", "price", "volume"]
+DEMO_LOW_ROUND = 3            # round 4 (price): lowest wins
+DEMO_PICK_SECONDS = 120

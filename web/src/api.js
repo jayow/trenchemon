@@ -50,5 +50,5 @@ export function rawLabel(stat, v) {
   if (PCT.has(stat)) return `${v > 0 && stat !== 'rekt' ? '+' : ''}${fmt(stat === 'rekt' ? -v : v)}%`
   if (stat === 'age') return `${Math.round(v)} days`
   if (stat === 'size' || stat === 'volume' || stat === 'price') return `$${fmt(v)}`
-  return fmt(v)
+  return Math.abs(v) < 1000 ? String(Math.round(v)) : fmt(v) // counts: fame, supply, holders
 }

@@ -140,9 +140,9 @@ async def claim(request: Request):
 
 
 def _with_cards(items):
-    """Attach card data (symbol, image, scores) to pulled or owned items."""
+    """Attach card data (symbol, image, real values) to pulled or owned items. Scores stay on the server."""
     data = m._cards(con, list({i["coin_id"] for i in items})) if items else {}
-    return [{**i, **{k: v for k, v in data.get(i["coin_id"], {}).items() if k != "tier"},
+    return [{**i, **{k: v for k, v in data.get(i["coin_id"], {}).items() if k not in ("tier", "scores")},
              "delisted": i["coin_id"] not in data} for i in items]
 
 
@@ -223,7 +223,8 @@ async def game_rules():
             "emotes": rules.EMOTES, "x_handle": rules.X_HANDLE,
             "numbers": {k: getattr(rules, k) for k in ("PACK_PRICE", "DAILY_GEMS", "STARTER_GEMS", "ENERGY_MAX", "ENERGY_REFILL_HOURS",
                                                         "ENERGY_REFILL_PRICE", "WIN_GEMS", "ROUNDS", "DECK_SIZE", "PICK_SECONDS",
-                                                        "REFERRAL_WELCOME", "REFERRAL_BONUS", "REFERRAL_CUT", "REFERRAL_CUT_DAILY_CAP")},
+                                                        "REFERRAL_WELCOME", "REFERRAL_BONUS", "REFERRAL_CUT", "REFERRAL_CUT_DAILY_CAP",
+                                                        "DEMO_PICK_SECONDS")},
             "data_day": stats_day(con)}
 
 
@@ -286,8 +287,16 @@ class Arena:
             self.waiting = None
             await self.start([side_in])
 
+    async def demo(self, pid):
+        if pid in self.matches:
+            raise GameError("already in a match")
+        p = economy.player(con, pid)
+        await self.launch(m.demo_match(con, pid, p["name"]))
+
     async def start(self, sides_in):
-        match = m.new_match(con, sides_in)
+        await self.launch(m.new_match(con, sides_in))
+
+    async def launch(self, match):
         self.events[match.id] = asyncio.Event()
         for i, s in enumerate(match.sides):
             if not s.bot:
@@ -305,7 +314,7 @@ class Arena:
             for i, s in enumerate(match.sides):
                 if s.bot:
                     match.bot_pick(i)
-            deadline = time.monotonic() + rules.PICK_SECONDS
+            deadline = time.monotonic() + (rules.DEMO_PICK_SECONDS if match.demo else rules.PICK_SECONDS)
             while not match.ready() and not match.finished and time.monotonic() < deadline:
                 ev = self.events[match.id]
                 ev.clear()
@@ -378,6 +387,8 @@ async def ws_endpoint(ws: WebSocket):
             try:
                 if msg["type"] == "queue":
                     asyncio.create_task(_safe(pid, arena.queue(pid, ws, {"pid": pid, "deck_uids": msg["deck"], "trump_coin": msg.get("trump")})))
+                elif msg["type"] == "demo":
+                    asyncio.create_task(_safe(pid, arena.demo(pid)))
                 elif msg["type"] == "pick":
                     await arena.pick(pid, msg["uid"], msg.get("trump", False))
                 elif msg["type"] == "emote":
