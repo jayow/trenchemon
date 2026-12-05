@@ -1,0 +1,6 @@
+cryptography==51.0.1
+fastapi==0.165.2
+PyJWT==2.15.1
+starlette==1.10.0
+uvicorn==0.55.0
+websockets==17.4

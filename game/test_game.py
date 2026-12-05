@@ -1,0 +1,145 @@
+"""End to end check of the game rules on a throwaway database. Run: python3 -m game.test_game"""
+import os
+import tempfile
+
+from . import economy, match as m, pulls, rules
+from .db import connect, today
+from .economy import GameError
+
+tmp = os.path.join(tempfile.mkdtemp(), "game.sqlite")
+con = connect(game_db=tmp)
+economy.seed_campaigns(con, "2026-12-01 00:00:00", "2027-01-31 00:00:00")
+A = ("dev:AAAA1111111111111111111111111111111111111111", "AAAA1111111111111111111111111111111111111111")
+B = ("dev:BBBB1111111111111111111111111111111111111111", "BBBB1111111111111111111111111111111111111111")
+
+
+def check(cond, msg):
+    print(("PASS " if cond else "FAIL ") + msg)
+    assert cond, msg
+
+
+def raises(fn, msg):
+    try:
+        fn()
+    except GameError:
+        return check(True, msg)
+    check(False, msg)
+
+
+# join, starter, referral welcome
+pa, starter = economy.join(con, *A)
+check(len(starter) == rules.PACK_SIZE and economy.balance(con, A[0]) == rules.STARTER_GEMS, "starter pack of 5 + 100 Gems")
+check(not con.execute("SELECT 1 FROM owned o JOIN m.pool p ON p.id = o.coin_id AND p.day = (SELECT max(day) FROM m.pool) WHERE p.stable = 1").fetchone(),
+      "no stablecoins from pulls")
+pb, _ = economy.join(con, *B, ref_code=pa["ref_code"])
+check(pb["referred_by"] == A[0] and economy.balance(con, B[0]) == rules.STARTER_GEMS + rules.REFERRAL_WELCOME, "referred player gets welcome Gems")
+check(economy.join(con, *A)[1] is None, "second login gives no new starter")
+
+# daily claim, streak, referral cut
+r = economy.claim_daily(con, B[0])
+check(r["streak"] == 1 and r["gems"] == 100, "daily claim 100 Gems, streak 1")
+raises(lambda: economy.claim_daily(con, B[0]), "can't claim twice a day")
+check(economy.balance(con, A[0]) == rules.STARTER_GEMS + 10, "referrer gets 10% cut of the daily claim")
+
+# streak milestones: fake 2 previous days, then day 3 gives a rare or better card
+con.execute("UPDATE players SET streak = 2, last_claim_day = date(?, '-1 day') WHERE pid = ?", (today(), A[0]))
+r = economy.claim_daily(con, A[0])
+check(r["streak"] == 3 and r["streak_card"]["tier"] in ("legendary", "epic", "rare"), f"day 3 streak card is rare+ ({r['streak_card']['tier']})")
+con.execute("UPDATE players SET streak = 19, last_claim_day = date(?, '-1 day') WHERE pid = ?", (today(), B[0]))
+con.execute("UPDATE players SET last_claim_day = date(?, '-1 day') WHERE pid = ?", (today(), B[0]))
+r = economy.claim_daily(con, B[0])
+check(r["streak"] == 20 and r["streak_card"]["tier"] == "legendary", "day 20 streak card is legendary")
+
+# referral bonus at 3 day streak (B passed 3 on the way? simulate directly)
+con.execute("UPDATE players SET streak = 2, last_claim_day = date(?, '-1 day') WHERE pid = ?", (today(), B[0]))
+before = economy.balance(con, A[0])
+economy.claim_daily(con, B[0])
+gain = economy.balance(con, A[0]) - before
+check(gain == rules.REFERRAL_BONUS + 10, f"referrer gets 25 bonus + 10 cut at referee's 3 day streak (got {gain})")
+
+# packs, mint numbers, fairness
+gems = economy.balance(con, A[0])
+cards = economy.buy_pack(con, A[0])
+check(len(cards) == 5 and economy.balance(con, A[0]) == gems - rules.PACK_PRICE, "pack costs 100 and gives 5")
+seed = con.execute("SELECT seed FROM seeds WHERE day = ?", (today(),)).fetchone()["seed"]
+nonces = [r["nonce"] for r in con.execute("SELECT nonce FROM pulls WHERE pid = ? AND day = ?", (A[0], today()))]
+check(all(pulls.verify(con, A[0], A[1], today(), n, seed) for n in nonces), "every pull verifies with the seed")
+check(not pulls.verify(con, A[0], A[1], today(), nonces[0], "0" * 64), "wrong seed fails verification")
+con.execute("UPDATE players SET streak = 0 WHERE pid = ?", (A[0],))
+raises(lambda: [economy.buy_pack(con, B[0]) for _ in range(20)], "can't buy packs without Gems")
+
+# shop: stablecoin trump, cosmetics, energy
+economy.add_gems(con, A[0], 2000, "test")
+shop = economy.stable_shop(con)
+check(len(shop) > 0 and all(s["price"] == rules.TRUMP[s["tier"]][1] for s in shop), f"{len(shop)} stablecoins in the shop, priced by rarity")
+usdc = next(s for s in shop if s["id"] == "usd-coin")
+economy.buy_stable(con, A[0], "usd-coin")
+check(usdc["tier"] == "legendary" and usdc["boost"] == 0.20, "USDC is a legendary +20% trump")
+economy.buy_cosmetic(con, A[0], "frame_gold")
+economy.equip(con, A[0], "frame", "frame_gold")
+raises(lambda: economy.equip(con, A[0], "card_back", "back_moon"), "can't equip an item you don't own")
+raises(lambda: economy.equip(con, A[0], "title", "recruiter"), "can't equip an unearned title")
+
+# match vs bot: tutorial is easy, no trump
+deck = [r["uid"] for r in con.execute("SELECT uid FROM owned WHERE pid = ? LIMIT 5", (A[0],))]
+e0 = economy.energy(con, A[0])["energy"]
+mt = m.new_match(con, [{"pid": A[0], "deck_uids": deck, "trump_coin": "usd-coin"}])
+check(mt.tutorial and mt.sides[1].bot == "easy" and mt.sides[0].trump is None, "first match is an easy bot tutorial without trump")
+check(len(mt.stats) == 5 and len(set(mt.stats)) == 5, f"5 different stats: {mt.stats}")
+check(economy.energy(con, A[0])["energy"] == e0 - 1, "match uses 1 energy")
+raises(lambda: mt.pick(0, 999999), "can't play a card not in hand")
+while not mt.finished:
+    mt.bot_pick(0)  # play our side well
+    mt.bot_pick(1)
+    mt.resolve()
+check(len(mt.log) == 5 and all(len(mt.sides[i].hand()) == 0 for i in (0, 1)), "5 rounds, each card played once")
+res = m.finish(con, mt)
+print("   result:", mt.score(), "winner", mt.winner, "rewards", res[0])
+
+# second match: random bot level, trump works and is used up
+mt = m.new_match(con, [{"pid": A[0], "deck_uids": deck, "trump_coin": "usd-coin"}])
+check(mt.sides[1].bot in ("easy", "medium", "hard") and mt.sides[0].trump["boost"] == 0.20, f"bot level {mt.sides[1].bot}, trump loaded")
+mt.bot_pick(1)
+mt.pick(0, mt.sides[0].hand()[0]["uid"], use_trump=True)
+r1 = mt.resolve()
+check(r1["cards"][0]["boost"] == 0.20 and r1["cards"][0]["value"] == round(r1["cards"][0]["score"] * 1.2, 2), "trump adds 20% to the score")
+raises(lambda: mt.pick(0, mt.sides[0].hand()[0]["uid"], use_trump=True), "trump can't be used twice")
+mt.leave(0)
+check(mt.finished and mt.winner == 1, "leaving counts as a loss")
+m.finish(con, mt)
+check(con.execute("SELECT qty FROM stables WHERE pid = ? AND coin_id = 'usd-coin'", (A[0],)).fetchone()["qty"] == 0, "used trump is gone")
+
+# delisted card can't be played
+con.execute("UPDATE owned SET coin_id = 'not-a-real-coin' WHERE uid = ?", (deck[0],))
+raises(lambda: m.player_deck(con, A[0], deck), "delisted card can't go in a deck")
+
+# energy runs out, refill for Gems
+con.execute("UPDATE players SET energy = 0 WHERE pid = ?", (A[0],))
+raises(lambda: economy.use_energy(con, A[0]), "no energy, no match")
+economy.buy_energy(con, A[0])
+check(economy.energy(con, A[0])["energy"] == rules.ENERGY_MAX, "energy refill for 75 Gems")
+
+# campaigns
+c = {x["id"]: x for x in economy.campaigns(con, A[0])}
+check(c["hackathon_week"]["progress"] == 1, "pack campaign counts bought packs")
+raises(lambda: economy.claim_campaign(con, A[0], "hackathon_week"), "unfinished task can't be claimed")
+raises(lambda: economy.claim_campaign(con, A[0], "promo_longtail", "nope"), "wrong promo code fails")
+check(economy.claim_campaign(con, A[0], "promo_longtail", "longtail") == 50, "promo code LONGTAIL gives 50")
+check(economy.claim_campaign(con, A[0], "follow_jake") == 100, "follow campaign gives 100")
+raises(lambda: economy.claim_campaign(con, A[0], "follow_jake"), "campaign claims once")
+
+# bot strength: hard should beat easy most of the time
+wins = {"hard": 0, "easy": 0}
+for _ in range(60):
+    mt = m.Match("sim", today(), m.fair.draw_stats(os.urandom(32), m.STAT_KEYS), [
+        m.Side("x", "x", m.bot_deck(con, os.urandom(16)), bot="hard"), m.Side("y", "y", m.bot_deck(con, os.urandom(16)), bot="easy")], "bh")
+    while not mt.finished:
+        mt.bot_pick(0)
+        mt.bot_pick(1)
+        mt.resolve()
+    if mt.winner == 0:
+        wins["hard"] += 1
+    elif mt.winner == 1:
+        wins["easy"] += 1
+check(wins["hard"] > wins["easy"], f"hard bot beats easy bot more often ({wins})")
+print("\nall checks passed")
