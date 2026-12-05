@@ -316,9 +316,9 @@ function Battle({ me, rules, refresh, demo, setDemo }) {
         <div className="flip">
           <h3>Round {last.round}: {rules.stats[last.stat].label}{last.low ? ' (lowest wins)' : ''}</h3>
           <div className="vs">
-            <Flip c={last.cards[st.you]} win={last.winner === st.you} stat={last.stat} />
+            <Flip c={last.cards[st.you]} win={last.winner === st.you} stat={last.stat} low={last.low} />
             <span>vs</span>
-            <Flip c={last.cards[1 - st.you]} win={last.winner === 1 - st.you} stat={last.stat} />
+            <Flip c={last.cards[1 - st.you]} win={last.winner === 1 - st.you} stat={last.stat} low={last.low} />
           </div>
           <p>{last.winner === null ? 'Tie: nobody wins the round' : last.winner === st.you ? 'You win the round' : 'They win the round'}</p>
         </div>
@@ -337,7 +337,7 @@ function Battle({ me, rules, refresh, demo, setDemo }) {
             <h3>Round {st.round + 1}: {low ? <>play your <span className="lowword">LOWEST</span></> : 'play your best'} {rules.stats[stat].label} card</h3>
             <Timer key={st.round} start={clock} seconds={st.demo ? rules.numbers.DEMO_PICK_SECONDS : rules.numbers.PICK_SECONDS} />
             {st.me.trump && !st.me.trump_used && (
-              <label className="toggle"><input type="checkbox" checked={useTrump} onChange={(e) => setUseTrump(e.target.checked)} /> Trump {st.me.trump.symbol} +{st.me.trump.boost * 100}%</label>
+              <label className="toggle"><input type="checkbox" checked={useTrump} onChange={(e) => setUseTrump(e.target.checked)} /> Trump {st.me.trump.symbol} {low ? '−' : '+'}{st.me.trump.boost * 100}%</label>
             )}
             <button className="ghost" onClick={() => send({ type: 'leave' })}>{st.demo ? 'Quit practice' : 'Leave (counts as a loss)'}</button>
           </div>
@@ -378,13 +378,13 @@ function Coach({ st, rules }) {
   )
 }
 
-function Flip({ c, win, stat }) {
+function Flip({ c, win, stat, low }) {
   return (
     <div className={`flipcard ${win ? 'win' : ''}`}>
       <img src={c.image} alt="" />
       <b>{c.symbol}</b>
       <div className={`big ${c.value == null ? 'nodata' : ''}`}>{rawLabel(stat, c.value)}</div>
-      {c.trump && <small>{rawLabel(stat, c.raw)} · {c.trump} +{c.boost * 100}%</small>}
+      {c.trump && <small>was {rawLabel(stat, c.raw)} · {c.trump} {low ? '−' : '+'}{c.boost * 100}%</small>}
     </div>
   )
 }
@@ -420,7 +420,7 @@ function Shop({ me, rules, run, setReveal }) {
       </section>
       <section className="panel">
         <h2>Stablecoin trumps</h2>
-        <p className="muted">Bring one to a battle and boost one card's score once. It's used up after you play it.</p>
+        <p className="muted">Bring one to a battle to make one card's value better once: higher, or lower in the lowest wins round. It's used up after you play it.</p>
         <div className="shop">
           {shop.stables.map((s) => (
             <div key={s.id} className={`item tier-${s.tier}`}>
