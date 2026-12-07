@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, socketUrl, rawLabel } from './api.js'
 import { sfx, isMuted, setMuted } from './sfx.js'
 
-const TABS = ['Home', 'Collection', 'Deck', 'Battle', 'Shop', 'Quests', 'Ranks', 'Profile', 'Fair', 'How to play']
+const TABS = ['Home', 'Collection', 'Deck', 'Battle', 'Shop', 'Quests', 'Ranks', 'Fair', 'How to play']
 const TIER_LABEL = { legendary: 'Legendary', epic: 'Epic', rare: 'Rare', uncommon: 'Uncommon', common: 'Common' }
 
 export default function App({ ready, authed, login, logout, dev, x }) {
@@ -53,7 +53,7 @@ export default function App({ ready, authed, login, logout, dev, x }) {
             <span className="pill" title="Streak">🔥 {me.streak}</span>
           </div>
         )}
-        <button className="ghost" onClick={logout}>Log out</button>
+        <UserMenu me={me} logout={logout} openProfile={() => setTab('Profile')} />
       </header>
       <nav className="tabs">
         {TABS.map((t) => <button key={t} className={t === tab ? 'on' : ''} onClick={() => setTab(t)}>{t}</button>)}
@@ -918,6 +918,32 @@ function Ranks() {
             <ol>{lb[k].map((r, i) => <li key={i}><span>{r.name}</span><b>{r.value}</b></li>)}</ol>}
         </section>
       ))}
+    </div>
+  )
+}
+
+// Top right corner: the player's name opens a menu with Profile and Log out.
+function UserMenu({ me, logout, openProfile }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (e) => { if (!box.current?.contains(e.target)) setOpen(false) }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [open])
+  const pick = (fn) => () => { setOpen(false); fn() }
+  return (
+    <div className="user-menu" ref={box}>
+      <button className="ghost" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {me?.name ?? 'Account'} ▾
+      </button>
+      {open && (
+        <div className="user-menu-list" role="menu">
+          <button role="menuitem" onClick={pick(openProfile)}>Profile</button>
+          <button role="menuitem" onClick={pick(logout)}>Log out</button>
+        </div>
+      )}
     </div>
   )
 }

@@ -22,6 +22,11 @@ code { font-family: 'JetBrains Mono', monospace; font-size: .85em; color: var(--
 .brand { cursor: pointer; display: flex; align-items: center; } .brand img { height: 46px; display: block; filter: drop-shadow(0 3px 6px #000c); }
 .logo { color: var(--accent); } .logo.big { font-size: 4rem; }
 .meters { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+.user-menu { position: relative; }
+.user-menu > button { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; min-width: 160px; display: flex; flex-direction: column; padding: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px #000a; }
+.user-menu-list button { background: transparent; border-color: transparent; text-align: left; }
+.user-menu-list button:hover { background: var(--panel); border-color: var(--line); }
 .pill { background: var(--panel); border: 1px solid var(--line); border-radius: 99px; padding: 4px 10px; font-weight: 600; white-space: nowrap; }
 .pill.gem { color: var(--accent); }
 .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
