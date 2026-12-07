@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, socketUrl, rawLabel } from './api.js'
+import { sfx, isMuted, setMuted } from './sfx.js'
 
-const TABS = ['Home', 'Collection', 'Battle', 'Shop', 'Quests', 'Ranks', 'Profile', 'Fair', 'How to play']
+const TABS = ['Home', 'Collection', 'Deck', 'Battle', 'Shop', 'Quests', 'Ranks', 'Profile', 'Fair', 'How to play']
 const TIER_LABEL = { legendary: 'Legendary', epic: 'Epic', rare: 'Rare', uncommon: 'Uncommon', common: 'Common' }
 
 export default function App({ ready, authed, login, logout, dev }) {
@@ -39,7 +40,7 @@ export default function App({ ready, authed, login, logout, dev }) {
   return (
     <div className="app">
       <header className="top">
-        <div className="brand" onClick={() => setTab('Home')}><span className="logo">◆</span> Trenchemon</div>
+        <div className="brand" onClick={() => setTab('Home')}><img src="/brand/logo.webp" alt="Trenchemon" /></div>
         {me && (
           <div className="meters">
             <span className="pill gem" title="Gems">💎 {me.gems}</span>
@@ -58,6 +59,7 @@ export default function App({ ready, authed, login, logout, dev }) {
           <>
             {tab === 'Home' && <Home {...ctx} />}
             {tab === 'Collection' && <Collection {...ctx} />}
+            {tab === 'Deck' && <Deck {...ctx} />}
             {tab === 'Battle' && <Battle {...ctx} demo={demo} setDemo={setDemo} />}
             {tab === 'Shop' && <Shop {...ctx} />}
             {tab === 'Quests' && <Quests {...ctx} />}
@@ -78,9 +80,9 @@ function Landing({ login, rules, dev }) {
   return (
     <div className="landing">
       <div className="hero">
-        <div className="logo big">◆</div>
-        <h1>Trenchemon</h1>
-        <p className="tag">Battle Card Game: Gotta Pump 'em all</p>
+        <h1><img className="hero-logo" src="/brand/logo.webp" alt="Trenchemon" /></h1>
+        <img className="hero-digby" src="/brand/digby-win.webp" alt="" />
+        <p className="tag">Battle Card Game</p>
         <p>Every Solana token on CoinGecko is a card. Open free packs, build a 5 card deck, and battle with live market data.</p>
         <button className="cta" onClick={login}>{dev ? 'Dev login' : 'Connect to play'}</button>
         <p className="muted small">Wallet, email or X. New players get a free starter pack and {rules?.numbers.STARTER_GEMS ?? 100} Gems.</p>
@@ -101,41 +103,74 @@ function Footer() {
 
 // ---------- cards ----------
 
-export function Card({ card, rules, focus, onClick, selected, dim, small, highlight, coach }) {
+// Card art is brand/card frames (1478 x 2263 px). Everything on top is placed in those pixels, as % of the card.
+const CW = 1478, CH = 2263
+const box = (x, y, w, h) => ({ left: `${(x / CW) * 100}%`, top: `${(y / CH) * 100}%`, width: `${(w / CW) * 100}%`, height: `${(h / CH) * 100}%` })
+// 'Artificial Intelligence (AI)' -> 'AI' so long CoinGecko category names stay readable on the plate
+const shortTrait = (t) => (t ? (t.match(/\(([^)]+)\)/)?.[1] || t) : 'None')
+const PLATE_TOPS = [1045, 1227, 1408, 1591, 1775, 1955]
+const PLATE_COLS = [[170, 396, 703], [781, 998, 1315]] // label from, value from, value to
+// font size in % of card width (cqw) that fits `text` in `px` card pixels
+const fit = (text, px, max) => Math.min(max, ((px / CW) * 100) / (Math.max(String(text).length, 1) * 0.46))
+
+// $0.0000017 -> $0.0₅17 (count of zeros after the decimal point as a subscript)
+function Value({ stat, v }) {
+  if (stat === 'price' && v > 0 && v < 0.0001) {
+    const e = Math.floor(Math.log10(v))
+    const zeros = -e - 1
+    const digits = Math.round(v / 10 ** (e - 1))
+    return <>$0.0<sub>{zeros}</sub>{digits}</>
+  }
+  return rawLabel(stat, v)
+}
+const valueText = (stat, v) => (stat === 'price' && v > 0 && v < 0.0001 ? '$0.0000' : rawLabel(stat, v))
+
+export function Card({ card, rules, focus, onClick, selected, dim, small, highlight, coach, mystery }) {
   if (!card) return null
   const stats = rules ? Object.keys(rules.stats) : []
   const glow = card.pulled_tier && card.tier && card.pulled_tier !== card.tier
+  const plates = card.raw ? stats.map((s) => ({ key: s, label: rules.stats[s].label, v: card.raw[s], help: rules.stats[s].help })) : []
+  if (card.raw) plates.push({ key: 'traits', label: 'Traits', text: shortTrait(card.traits?.[0]) })
+  const sym = card.symbol || ''
   return (
-    <div className={`card tier-${card.tier} ${small ? 'small' : ''} ${selected ? 'sel' : ''} ${coach ? 'coach' : ''} ${dim ? 'dim' : ''} ${onClick ? 'click' : ''}`} onClick={onClick}>
-      {coach && <div className="badge coach-badge">Coach pick</div>}
-      <div className="card-top">
-        <span className="tier">{TIER_LABEL[card.tier]}</span>
-        {card.mint_no && <span className="mint">#{card.mint_no}</span>}
-      </div>
-      <img src={card.image} alt="" loading="lazy" />
-      <div className="sym">{card.symbol}</div>
-      {!small && <div className="name">{card.name}</div>}
-      {card.delisted && <div className="badge red">Delisted</div>}
-      {glow && <div className="badge">Pulled as {TIER_LABEL[card.pulled_tier]}</div>}
-      {focus && card.raw && (
-        <div className="focus">
-          <b className={card.raw[focus] == null ? 'nodata' : ''}>{rawLabel(focus, card.raw[focus])}</b>
+    <div className={`card tier-${card.tier} ${small ? 'small' : ''} ${selected ? 'sel' : ''} ${coach ? 'coach' : ''} ${dim ? 'dim' : ''} ${onClick ? 'click' : ''} ${focus ? 'has-focus' : ''}`}
+      onClick={onClick} title={card.name}>
+      <img className="frame" src={`/cards/frame-${card.tier}.webp`} alt="" />
+      <img className="logo-art" style={box(414, 191, 644, 644)} src={card.image} alt="" loading="lazy" />
+      <img className="frame" src="/cards/banner.webp" alt="" />
+      <div className="cname" style={{ ...box(301, 730, 900, 160), fontSize: `${fit(sym, 860, 10.5)}cqw` }}>{sym}</div>
+      {!small && plates.map((p, i) => {
+        const [a, b, c] = PLATE_COLS[Math.floor(i / 6)]
+        const top = PLATE_TOPS[i % 6]
+        const txt = p.text ?? valueText(p.key, p.v)
+        return (
+          <div key={p.key} title={p.help}
+            className={`plate ${highlight?.includes(p.key) ? 'hl' : ''} ${focus === p.key ? 'focus' : ''} ${p.v === null && !p.text ? 'nodata' : ''}`}
+            style={box(a, top, c - a, 120)}>
+            <span className="plabel" style={{ width: `${((b - a) / (c - a)) * 100}%`, fontSize: `${fit(p.label.toUpperCase(), b - a - 24, 4.2)}cqw` }}>{p.label}</span>
+            <span className="pval" style={{ fontSize: `${fit(txt, c - b - 30, 7)}cqw` }}>{p.text ?? <Value stat={p.key} v={p.v} />}</span>
+          </div>
+        )
+      })}
+      {small && focus && card.raw && (
+        <div className={`bigval ${card.raw[focus] == null && !mystery ? 'nodata' : ''}`}>
+          <b>{mystery ? '?' : <Value stat={focus} v={card.raw[focus]} />}</b>
           <span>{rules?.stats[focus]?.label}</span>
         </div>
       )}
-      {!small && !focus && card.raw && (
-        <div className="vals">
-          {stats.map((s) => (
-            <div key={s} className={`val ${highlight?.includes(s) ? 'hl' : ''}`} title={rules.stats[s].help}>
-              <span>{rules.stats[s].label}</span>
-              <em className={card.raw[s] == null ? 'nodata' : ''}>{rawLabel(s, card.raw[s])}</em>
-            </div>
-          ))}
-        </div>
-      )}
-      {!small && card.traits?.length > 0 && <div className="traits">{card.traits.slice(0, 3).map((t) => <span key={t}>{t}</span>)}</div>}
+      {!small && <div className="ctier" style={box(191, 2104, 600, 60)}>{TIER_LABEL[card.tier]}</div>}
+      {!small && card.mint_no && <div className="cmint" style={box(687, 2104, 600, 60)}>Mint #{card.mint_no}</div>}
+      <div className="badges">
+        {coach && <div className="badge coach-badge">Coach pick</div>}
+        {card.delisted && <div className="badge red">Delisted</div>}
+        {glow && <div className="badge">Pulled as {TIER_LABEL[card.pulled_tier]}</div>}
+      </div>
     </div>
   )
+}
+
+export function CardBack() {
+  return <div className="card back"><img className="frame" src="/cards/back.webp" alt="" /></div>
 }
 
 function Reveal({ title, cards, rules, onClose }) {
@@ -148,7 +183,7 @@ function Reveal({ title, cards, rules, onClose }) {
       <div className="modal-box" onClick={(e) => e.stopPropagation()}>
         <h2>{title}</h2>
         <div className="grid">
-          {cards.map((c, i) => i < shown ? <Card key={c.uid} card={c} rules={rules} /> : <div key={c.uid} className="card back" />)}
+          {cards.map((c, i) => i < shown ? <Card key={c.uid} card={c} rules={rules} /> : <CardBack key={c.uid} />)}
         </div>
         <button className="cta" onClick={onClose}>Nice</button>
       </div>
@@ -224,19 +259,62 @@ function Collection({ rules }) {
 
 // ---------- battle ----------
 
-function Battle({ me, rules, refresh, demo, setDemo }) {
+// ---------- deck ----------
+
+const DECK_KEY = 'trenchDeck'
+const loadDeck = () => { try { return { cards: [], trump: '', ...JSON.parse(localStorage.getItem(DECK_KEY)) } } catch { return { cards: [], trump: '' } } }
+const saveDeck = (d) => localStorage.setItem(DECK_KEY, JSON.stringify(d))
+
+// The saved deck, keeping only cards you still own and can play, and a trump you still have.
+function validDeck(me, cards) {
+  const d = loadDeck()
+  const playable = (cards || []).filter((c) => !c.delisted)
+  const byUid = Object.fromEntries(playable.map((c) => [c.uid, c]))
+  return { playable, byUid, cards: d.cards.filter((u) => byUid[u]), trump: me.stables.some((s) => s.coin_id === d.trump) ? d.trump : '' }
+}
+
+function Deck({ me, rules, setTab }) {
   const cards = useCollection([])
-  const [deck, setDeck] = useState([])
-  const [trump, setTrump] = useState('')
-  const [phase, setPhase] = useState('build') // build | queued | match | end
-  const [state, setState] = useState(null)
-  const [last, setLast] = useState(null)
-  const [rewards, setRewards] = useState(null)
-  const [emote, setEmote] = useState(null)
-  const [useTrump, setUseTrump] = useState(false)
+  const [, redraw] = useState(0)
+  if (!cards || !rules) return <p className="muted">Loading…</p>
+  const { playable, byUid, cards: deck, trump } = validDeck(me, cards)
+  const update = (d) => { saveDeck({ cards: deck, trump, ...d }); redraw((n) => n + 1) }
+  const toggle = (uid) => update({ cards: deck.includes(uid) ? deck.filter((x) => x !== uid) : deck.length < 5 ? [...deck, uid] : deck })
+  const auto = () => update({ cards: [...playable].sort((a, b) => TIER_RANK[a.tier] - TIER_RANK[b.tier] || b.uid - a.uid).slice(0, 5).map((c) => c.uid) })
+  return (
+    <div>
+      <div className="row">
+        <h2>Your deck ({deck.length}/5)</h2>
+        <button className="ghost" onClick={auto} title="Picks your 5 rarest cards">Auto pick</button>
+        {me.stables.length > 0 && (
+          <select value={trump} onChange={(e) => update({ trump: e.target.value })} title="Stablecoin trump: boosts one card once, then it's used up">
+            <option value="">No trump</option>
+            {me.stables.map((s) => <option key={s.coin_id} value={s.coin_id}>{s.symbol.toUpperCase()} +{rules.trump[s.tier].boost * 100}% (x{s.qty})</option>)}
+          </select>
+        )}
+        <button className="cta" disabled={deck.length !== 5} onClick={() => setTab('Battle')}>To battle</button>
+      </div>
+      <p className="muted small">Pick 5 cards. Your deck is saved, so next time you can go straight to Battle.</p>
+      <div className="deckslots">
+        {[0, 1, 2, 3, 4].map((i) => byUid[deck[i]]
+          ? <Card key={deck[i]} card={byUid[deck[i]]} rules={rules} onClick={() => toggle(deck[i])} />
+          : <div key={i} className="slot-empty">{i + 1}</div>)}
+      </div>
+      {playable.length < 5 && <p className="muted">You need at least 5 playable cards. Open a pack first.</p>}
+      <div className="grid">{playable.map((c) => <Card key={c.uid} card={c} rules={rules} selected={deck.includes(c.uid)} onClick={() => toggle(c.uid)} />)}</div>
+    </div>
+  )
+}
+
+// ---------- battle ----------
+
+function Battle({ me, rules, refresh, demo, setDemo, setTab }) {
+  const cards = useCollection([])
+  const [phase, setPhase] = useState('lobby') // lobby | queued | arena
+  const [init, setInit] = useState(null)
   const [error, setError] = useState('')
-  const [clock, setClock] = useState(0)
   const ws = useRef(null)
+  const subs = useRef(new Set())
 
   useEffect(() => {
     let alive = true
@@ -248,110 +326,327 @@ function Battle({ me, rules, refresh, demo, setDemo }) {
       s.onmessage = (ev) => {
         const msg = JSON.parse(ev.data)
         if (msg.type === 'queued') setPhase('queued')
-        if (msg.type === 'match') { setState(msg.state); setPhase('match'); setLast(null); setClock(Date.now()) }
-        if (msg.type === 'picked') setState(msg.state)
-        if (msg.type === 'round') { setState(msg.state); setLast(msg.result); setUseTrump(false); setClock(Date.now() + 2500) }
-        if (msg.type === 'end') { setState(msg.state); setRewards(msg.rewards); setPhase('end'); refresh() }
-        if (msg.type === 'emote') { setEmote(msg); setTimeout(() => setEmote(null), 2500) }
-        if (msg.type === 'error') { setError(msg.error); setPhase((p) => (p === 'queued' ? 'build' : p)) }
+        if (msg.type === 'match') { setError(''); setInit(msg.state); setPhase('arena') }
+        if (msg.type === 'error') { setError(msg.error); setPhase((p) => (p === 'queued' ? 'lobby' : p)) }
+        subs.current.forEach((f) => f(msg))
       }
     })
     return () => { alive = false; ws.current?.close() }
   }, [])
 
   const send = (m) => ws.current?.readyState === 1 && ws.current.send(JSON.stringify(m))
-  const playable = (cards || []).filter((c) => !c.delisted)
-  const toggle = (uid) => setDeck((d) => d.includes(uid) ? d.filter((x) => x !== uid) : d.length < 5 ? [...d, uid] : d)
-  const autoDeck = () => setDeck([...playable].sort((a, b) => TIER_RANK[a.tier] - TIER_RANK[b.tier] || b.uid - a.uid).slice(0, 5).map((c) => c.uid))
+  const subscribe = (f) => { subs.current.add(f); return () => subs.current.delete(f) }
 
   if (!cards || !rules) return <p className="muted">Loading…</p>
-
-  if (phase === 'build' || phase === 'queued') {
-    return (
-      <div>
-        <div className="row">
-          <h2>Build your deck ({deck.length}/5)</h2>
-          <button className="ghost" onClick={autoDeck} title="Picks your 5 rarest cards">Auto pick</button>
-          <button className="ghost" onClick={() => send({ type: 'demo' })} title="Free match with a coach. No energy, no rewards.">Guided practice</button>
-          {me.stables.length > 0 && (
-            <select value={trump} onChange={(e) => setTrump(e.target.value)} title="Stablecoin trump: boosts one card once, then it's used up">
-              <option value="">No trump</option>
-              {me.stables.map((s) => <option key={s.coin_id} value={s.coin_id}>{s.symbol.toUpperCase()} +{rules.trump[s.tier].boost * 100}% (x{s.qty})</option>)}
-            </select>
-          )}
-          <button className="cta" disabled={deck.length !== 5 || phase === 'queued' || me.energy.energy < 1}
-            onClick={() => { setError(''); setRewards(null); send({ type: 'queue', deck, trump: trump || null }) }}>
-            {phase === 'queued' ? 'Finding opponent…' : me.energy.energy < 1 ? 'No energy' : 'Battle (1 ⚡)'}
-          </button>
-        </div>
-        {!me.tutorial_done && <p className="note">First match is a practice round against an easy bot.</p>}
-        {error && <div className="error">{error}</div>}
-        {playable.length < 5 && <p className="muted">You need at least 5 playable cards. Open a pack first.</p>}
-        <div className="grid">{playable.map((c) => <Card key={c.uid} card={c} rules={rules} selected={deck.includes(c.uid)} onClick={() => toggle(c.uid)} />)}</div>
-      </div>
-    )
+  if (phase === 'arena') {
+    return <Arena key={init.id} init={init} me={me} rules={rules} send={send} subscribe={subscribe} refresh={refresh}
+      onExit={(toDeck) => { setPhase('lobby'); setInit(null); if (toDeck) setTab('Deck') }} />
   }
 
-  const st = state
-  const stat = st.stats[Math.min(st.round, st.stats.length - 1)]
-  const low = st.round === st.low_round && !st.finished
-  const mine = st.me.hand
-  const iPicked = st.waiting_for_opponent
+  const { byUid, cards: deck, trump } = validDeck(me, cards)
+  const stable = me.stables.find((s) => s.coin_id === trump)
   return (
-    <div className="arena">
-      <div className="scorebar">
-        <span>You <b>{st.score[st.you]}</b></span>
-        <div className="stats">
-          {st.stats.map((s, i) => <span key={s} className={`chip ${i === st.round && !st.finished ? 'now' : ''} ${i < st.round ? 'done' : ''} ${i === st.low_round ? 'low' : ''}`} title={i === st.low_round ? 'Lowest value wins this round' : 'Highest value wins'}>{i + 1}. {rules.stats[s].label}{i === st.low_round ? ' ↓ lowest' : ''}</span>)}
-        </div>
-        <span><b>{st.score[1 - st.you]}</b> {st.opponent.name}</span>
+    <div className="lobby">
+      <div className="row">
+        <h2>Battle</h2>
+        <button className="ghost" onClick={() => setTab('Deck')}>Edit deck</button>
       </div>
-      {emote && <div className="emote">{emote.by === st.you ? 'You' : st.opponent.name}: {emote.text}</div>}
+      {deck.length === 5 ? (
+        <>
+          <div className="deckslots">{deck.map((u) => <Card key={u} card={byUid[u]} rules={rules} />)}</div>
+          {stable && <p className="muted small">Trump: {stable.symbol.toUpperCase()} +{rules.trump[stable.tier].boost * 100}%</p>}
+        </>
+      ) : (
+        <p className="note">You need a deck of 5 cards. <button className="cta" onClick={() => setTab('Deck')}>Build my deck</button></p>
+      )}
+      <div className="row">
+        <button className="cta fight" disabled={deck.length !== 5 || phase === 'queued' || me.energy.energy < 1}
+          onClick={() => { sfx.select(); setError(''); send({ type: 'queue', deck, trump: trump || null }) }}>
+          {phase === 'queued' ? 'Finding opponent…' : me.energy.energy < 1 ? 'No energy' : 'Fight (1 ⚡)'}
+        </button>
+        <button className="ghost" onClick={() => { sfx.select(); send({ type: 'demo' }) }} title="Free match with a coach. No energy, no rewards.">Guided practice</button>
+      </div>
+      {!me.tutorial_done && <p className="note">First match is a practice round against an easy bot.</p>}
+      {error && <div className="error">{error}</div>}
+    </div>
+  )
+}
+
+const INTRO_MS = 2500 // server waits this long after the match starts (VS screen + round call)
+const ROUND_MS = 8500 // server waits this long after each round (the clash)
+
+function Arena({ init, me, rules, send, subscribe, refresh, onExit }) {
+  const [st, setSt] = useState(init)
+  const [step, setStep] = useState('vs') // vs | call | pick | clash | ko
+  const [clash, setClash] = useState(null) // { r, stage } stage 0 fly in, 1 flip, 2 count, 3 impact
+  const [hp, setHp] = useState(init.score) // round wins shown on the health bars
+  const [seen, setSeen] = useState(init.log.length) // rounds whose clash has been shown
+  const [end, setEnd] = useState(null)
+  const [showRewards, setShowRewards] = useState(false)
+  const [oppReady, setOppReady] = useState(false)
+  const [myPick, setMyPick] = useState(null)
+  const [useTrump, setUseTrump] = useState(false)
+  const [clock, setClock] = useState(Date.now() + INTRO_MS)
+  const [emote, setEmote] = useState(null)
+  const [shake, setShake] = useState(false)
+  const [muted, setMutedState] = useState(isMuted())
+  const busy = useRef(false)
+  const pendingEnd = useRef(null)
+  const timers = useRef([])
+  const later = (ms, fn) => timers.current.push(setTimeout(fn, ms))
+  const you = st.you
+
+  const callRound = () => {
+    setStep('call'); sfx.gong(); later(550, sfx.dig)
+    later(900, () => setStep('pick'))
+  }
+
+  const showEnd = (msg) => {
+    setSt(msg.state); setEnd(msg); setStep('ko'); setHp(msg.state.score); setSeen(msg.state.log.length)
+    const w = msg.state.winner
+    sfx.ko(); later(500, w === 'you' ? sfx.win : sfx.lose)
+    later(1400, () => setShowRewards(true))
+    refresh()
+  }
+
+  const runClash = (r, state) => {
+    const t0 = Date.now()
+    busy.current = true
+    // Full screen fight: cards land face down, flip with the stat hidden, trade 3 hits, then the values
+    // count up and the winner lands the final blow.
+    const go = (stage, ms, fx) => later(ms, () => { setClash((c) => ({ ...c, stage })); fx?.() })
+    setStep('clash'); setClash({ r, stage: 0 }); sfx.whoosh()
+    later(700, sfx.charge)
+    go(1, 1200, sfx.flip)
+    go(2, 2000, () => later(250, sfx.jab))
+    go(3, 2800, () => later(250, sfx.jab))
+    go(4, 3600, () => later(270, sfx.clank))
+    go(5, 4400, sfx.charge)
+    later(5800, () => {
+      setClash((c) => ({ ...c, stage: 6 })); setHp(state.score); setSeen(r.round)
+      const loser = r.winner === null ? null : r.cards[1 - r.winner]
+      if (r.winner === null) sfx.clank()
+      else { loser.value == null ? sfx.crumble() : sfx.hit(); setShake(true); later(450, () => setShake(false)) }
+    })
+    later(7600, () => {
+      busy.current = false
+      setClash(null); setOppReady(false); setMyPick(null); setUseTrump(false)
+      if (pendingEnd.current) showEnd(pendingEnd.current)
+      else if (!state.finished) { setClock(t0 + ROUND_MS); callRound() }
+    })
+  }
+
+  const handler = useRef()
+  handler.current = (msg) => {
+    if (msg.type === 'picked') { setSt(msg.state); if (msg.by !== msg.state.you) setOppReady(true) }
+    if (msg.type === 'round') { setSt(msg.state); runClash(msg.result, msg.state) }
+    if (msg.type === 'end') { if (busy.current) pendingEnd.current = msg; else showEnd(msg) }
+    if (msg.type === 'emote') { setEmote(msg); later(2500, () => setEmote(null)) }
+  }
+  useEffect(() => {
+    const off = subscribe((m) => handler.current(m))
+    sfx.vs()
+    later(1600, callRound)
+    return () => { off(); timers.current.forEach(clearTimeout) }
+  }, [])
+
+  const roundIdx = clash ? clash.r.round - 1 : Math.min(st.round, st.stats.length - 1)
+  const stat = st.stats[roundIdx]
+  const low = roundIdx === st.low_round
+  const label = rules.stats[stat].label
+  const canPick = step === 'pick' && !myPick && !st.finished
+  const pick = (c) => { if (!canPick) return; setMyPick(c.uid); sfx.select(); send({ type: 'pick', uid: c.uid, trump: useTrump }) }
+  const toggleMute = () => { setMuted(!muted); setMutedState(!muted) }
+  const oppName = st.opponent.name
+  const myName = st.me.name || 'You'
+
+  const outcome = (side) => {
+    if (!clash) return ''
+    const st2 = clash.stage
+    if (st2 === 2) return side === you ? 'atk' : 'hurt'
+    if (st2 === 3) return side === you ? 'hurt' : 'atk'
+    if (st2 === 4) return 'meet'
+    if (st2 < 6) return ''
+    const w = clash.r.winner
+    if (w === null) return 'tie'
+    if (w === side) return 'win'
+    return clash.r.cards[side].value == null ? 'crumble' : 'lose'
+  }
+  const fullCard = (side, uid) => ((side === you ? st.me.deck : st.opponent.deck) || []).find((c) => c.uid === uid)
+
+  let koWord = ''
+  if (end) {
+    const s = end.state
+    koWord = s.forfeit != null ? (s.forfeit === you ? 'FORFEIT' : 'THEY FLED') : s.winner === 'draw' ? 'DRAW' : s.winner === 'you' ? (s.score[1 - you] === 0 ? 'FLAWLESS' : 'VICTORY') : 'REKT!'
+  }
+
+  return (
+    <div className={`arena-screen ${shake ? 'shake' : ''}`}>
+      <div className="hud">
+        <Fighter name={myName} hits={hp[1 - you]} />
+        <div className="hud-mid">
+          {step === 'pick' ? <Timer key={st.round} start={clock} seconds={st.demo ? rules.numbers.DEMO_PICK_SECONDS : rules.numbers.PICK_SECONDS} /> : <span className="timer">{hp[you]} : {hp[1 - you]}</span>}
+          <button className="icon" onClick={toggleMute} title={muted ? 'Sound off' : 'Sound on'}>{muted ? '🔇' : '🔊'}</button>
+        </div>
+        <Fighter name={oppName} hits={hp[you]} opp />
+      </div>
+      <div className="stats">
+        {st.stats.map((s, i) => {
+          const r = i < seen ? st.log[i] : null
+          const res = r ? (r.winner === null ? 'tie' : r.winner === you ? 'won' : 'lost') : ''
+          return (
+            <span key={s} className={`chip ${i === roundIdx && !end && !r ? 'now' : ''} ${i === st.low_round ? 'low' : ''} ${res}`}>
+              {i + 1}. {rules.stats[s].label}{i === st.low_round ? ' ↓' : ''}
+              {r && <span className="chip-cards" title={`${r.cards[you].symbol} vs ${r.cards[1 - you].symbol}`}><img src={r.cards[you].image} alt="" />v<img src={r.cards[1 - you].image} alt="" /></span>}
+            </span>
+          )
+        })}
+      </div>
       {st.opponent.deck && (
         <div className="opp">
           {st.opponent.deck.map((c) => <Card key={c.uid} card={c} rules={rules} small focus={stat} dim={st.opponent.played.includes(c.uid)} />)}
         </div>
       )}
-      {last && (
-        <div className="flip">
-          <h3>Round {last.round}: {rules.stats[last.stat].label}{last.low ? ' (lowest wins)' : ''}</h3>
-          <div className="vs">
-            <Flip c={last.cards[st.you]} win={last.winner === st.you} stat={last.stat} low={last.low} />
-            <span>vs</span>
-            <Flip c={last.cards[1 - st.you]} win={last.winner === 1 - st.you} stat={last.stat} low={last.low} />
+
+      <div className="stage">
+        <Slot side="me" ready={!!myPick} />
+        <div className="stage-vs">VS</div>
+        <Slot side="opp" ready={oppReady} />
+      </div>
+      {clash && (
+        <div className="overlay fight">
+          <div className="hud">
+            <Fighter name={myName} hits={hp[1 - you]} />
+            <div className="fight-title"><b>ROUND {roundIdx + 1}</b><span className={low ? 'low' : ''}>{label}{low ? ' · LOWEST WINS' : ''}</span></div>
+            <Fighter name={oppName} hits={hp[you]} opp />
           </div>
-          <p>{last.winner === null ? 'Tie: nobody wins the round' : last.winner === st.you ? 'You win the round' : 'They win the round'}</p>
+          <div className="stage">
+            <Slot side="me" rules={rules} stat={stat} clash={clash} c={clash.r.cards[you]} full={fullCard(you, clash.r.cards[you].uid)} outcome={outcome(you)} sound />
+            <div className={`stage-vs ${clash.stage >= 2 ? 'boom' : ''}`} key={clash.stage}>{clash.stage >= 2 && clash.stage !== 5 && (clash.stage < 6 || clash.r.winner !== null) && <i className="spark" />}VS</div>
+            <Slot side="opp" rules={rules} stat={stat} clash={clash} c={clash.r.cards[1 - you]} full={fullCard(1 - you, clash.r.cards[1 - you].uid)} outcome={outcome(1 - you)} />
+            {clash.stage >= 6 && (
+              <div className={`verdict ${clash.r.winner === you ? 'good' : clash.r.winner === null ? '' : 'bad'}`}>
+                {clash.r.winner === null ? 'TIE' : clash.r.winner === you ? 'ROUND WON' : 'ROUND LOST'}
+              </div>
+            )}
+          </div>
         </div>
       )}
-      {phase === 'end' ? (
-        <div className="panel center">
-          <h2>{st.winner === 'you' ? 'You win!' : st.winner === 'draw' ? 'Draw: nobody wins' : 'You lose'}</h2>
-          {st.demo && <p>Practice done. Now build your own deck of 5 and play for real: wins pay {rules.numbers.WIN_GEMS} Gems and a chance at a free card.</p>}
-          {rewards?.gems && <p>+{rewards.gems} 💎</p>}
-          {rewards?.card && <><p>Card drop!</p><Card card={rewards.card} rules={rules} /></>}
-          <button className="cta" onClick={() => { if (st.demo) localStorage.setItem('demoDone', '1'); setPhase('build'); setState(null); setLast(null) }}>{st.demo ? 'Build my deck' : 'Play again'}</button>
-        </div>
-      ) : (
-        <>
+      {emote && <div className="emote">{emote.by === you ? 'You' : oppName}: {emote.text}</div>}
+
+      {!end && (
+        <div className="hand-zone">
           <div className="row">
-            <h3>Round {st.round + 1}: {low ? <>play your <span className="lowword">LOWEST</span></> : 'play your best'} {rules.stats[stat].label} card</h3>
-            <Timer key={st.round} start={clock} seconds={st.demo ? rules.numbers.DEMO_PICK_SECONDS : rules.numbers.PICK_SECONDS} />
+            <b>Round {roundIdx + 1}: {low ? <>play your <span className="lowword">LOWEST</span></> : 'play your best'} {label} card</b>
             {st.me.trump && !st.me.trump_used && (
               <label className="toggle"><input type="checkbox" checked={useTrump} onChange={(e) => setUseTrump(e.target.checked)} /> Trump {st.me.trump.symbol} {low ? '−' : '+'}{st.me.trump.boost * 100}%</label>
             )}
             <button className="ghost" onClick={() => send({ type: 'leave' })}>{st.demo ? 'Quit practice' : 'Leave (counts as a loss)'}</button>
           </div>
-          {low && <div className="warn">↓ Lowest wins this round: the smallest {rules.stats[stat].label} value takes it. Missing data still loses.</div>}
-          {st.demo && st.coach && !iPicked && <Coach st={st} rules={rules} />}
-          <p className="muted small">{rules.stats[stat].help}. {iPicked ? 'Waiting for opponent…' : 'Pick a card.'}</p>
-          <div className="grid hand">
-            {mine.map((c) => <Card key={c.uid} card={c} rules={rules} focus={stat} coach={st.demo && !iPicked && c.uid === st.coach} onClick={iPicked ? undefined : () => send({ type: 'pick', uid: c.uid, trump: useTrump })} />)}
+          {st.demo && st.coach && canPick && <Coach st={st} rules={rules} />}
+          <p className="muted small">{rules.stats[stat].help}. {myPick ? 'Locked in. Waiting for the opponent…' : canPick ? 'Pick a card.' : ''}</p>
+          <div className={`grid hand ${canPick ? '' : 'locked'}`}>
+            {st.me.hand.filter((c) => c.uid !== myPick).map((c) => <Card key={c.uid} card={c} rules={rules} focus={stat} coach={st.demo && canPick && c.uid === st.coach} onClick={canPick ? () => pick(c) : undefined} />)}
           </div>
           <Emotes me={me} rules={rules} send={send} />
-        </>
+        </div>
+      )}
+
+      {step === 'vs' && (
+        <div className="overlay vs-screen">
+          <div className="vs-side l"><img src="/brand/digby-pumped.webp" alt="" /><b>{myName}</b></div>
+          <div className="vs-word">VS</div>
+          <div className="vs-side r"><img className="shadow" src="/brand/digby-pumped.webp" alt="" /><b>{oppName}</b></div>
+        </div>
+      )}
+      {step === 'call' && (
+        <div className="overlay call">
+          <div className="call-round">ROUND {roundIdx + 1}</div>
+          <div className={`call-stat ${low ? 'low' : ''}`}>{label}{low ? ' · LOWEST WINS' : ''}</div>
+          <div className="call-go">DIG!</div>
+        </div>
+      )}
+      {step === 'ko' && end && (
+        <div className="overlay ko">
+          <div className={`ko-word ${end.state.winner === 'you' || end.state.winner === 'draw' ? 'good' : ''}`}>{koWord}</div>
+          {end.state.winner === 'you'
+            ? <img className="ko-digby" src="/brand/digby-win.webp" alt="" />
+            : <img className="ko-digby" src={end.state.winner === 'draw' ? '/brand/digby-dig.webp' : '/brand/digby-rekt.webp'} alt="" />}
+          <h2>{end.state.winner === 'you' ? 'You win!' : end.state.winner === 'draw' ? 'Draw: nobody wins' : 'You lose'} {end.state.score[you]} : {end.state.score[1 - you]}</h2>
+          {showRewards && (
+            <div className="ko-panel">
+              {end.state.demo && <p>Practice done. Now build your own deck of 5 and play for real: wins pay {rules.numbers.WIN_GEMS} Gems and a chance at a free card.</p>}
+              <ol className="recap">
+                {end.state.log.map((r, i) => (
+                  <li key={i} className={r.winner === null ? 'tie' : r.winner === you ? 'won' : 'lost'}>
+                    <span className="recap-stat">{i + 1}. {rules.stats[r.stat].label}{r.low ? ' ↓' : ''}</span>
+                    <span><img src={r.cards[you].image} alt="" />{r.cards[you].symbol} <b>{rawLabel(r.stat, r.cards[you].value)}</b></span>
+                    <span className="muted">vs</span>
+                    <span><b>{rawLabel(r.stat, r.cards[1 - you].value)}</b> {r.cards[1 - you].symbol}<img src={r.cards[1 - you].image} alt="" /></span>
+                  </li>
+                ))}
+              </ol>
+              {end.rewards?.gems && <p className="big-gems">+{end.rewards.gems} 💎</p>}
+              {end.rewards?.card && <><p>Card drop!</p><div className="ko-drop"><Card card={end.rewards.card} rules={rules} /></div></>}
+              <button className="cta" onClick={() => { if (end.state.demo) localStorage.setItem('demoDone', '1'); onExit(end.state.demo) }}>{end.state.demo ? 'Build my deck' : 'Back to lobby'}</button>
+            </div>
+          )}
+        </div>
       )}
     </div>
   )
+}
+
+function Fighter({ name, hits, opp }) {
+  // Health: 5 segments, one lost for every round the other side wins.
+  return (
+    <div className={`fighter ${opp ? 'opp' : ''}`}>
+      <img className={`ava ${opp ? 'shadow' : ''}`} src="/apple-touch-icon.png" alt="" />
+      <div className="fighter-info">
+        <b>{name}</b>
+        <div className="hp">{[0, 1, 2, 3, 4].map((i) => <i key={i} className={i < 5 - hits ? 'on' : 'off'} />)}</div>
+      </div>
+    </div>
+  )
+}
+
+function Slot({ side, rules, stat, clash, c, full, outcome, ready, sound }) {
+  if (!c) {
+    return (
+      <div className={`slot ${side}`}>
+        {ready ? <div className="slot-card ready"><img src="/cards/back.webp" alt="" /></div> : <div className="slot-empty">?</div>}
+      </div>
+    )
+  }
+  const stage = clash.stage
+  return (
+    <div className={`slot ${side} ${outcome}`}>
+      <div className={`slot-card ${stage === 0 ? 'fly' : ''} ${stage >= 1 ? 'flipped' : ''}`}>
+        <div className="face back"><img src="/cards/back.webp" alt="" /></div>
+        <div className="face front">{full ? <Card card={full} rules={rules} small focus={stat} mystery={stage < 6} /> : <div className="mini"><img src={c.image} alt="" /><b>{c.symbol}</b></div>}</div>
+      </div>
+      <div className={`count ${c.value == null ? 'nodata' : ''}`}>{stage >= 5 ? <Count stat={stat} v={c.value} sound={sound} /> : ' '}</div>
+      {c.trump && stage >= 5 && <small className="muted">{c.trump} boost</small>}
+    </div>
+  )
+}
+
+function Count({ stat, v, sound }) {
+  const [x, setX] = useState(0)
+  useEffect(() => {
+    if (v == null) return
+    let raf, last = 0
+    const t0 = performance.now()
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / 1000)
+      setX(k === 1 ? v : v * (1 - (1 - k) ** 3))
+      if (sound && k < 1 && t - last > 90) { sfx.tick(); last = t }
+      if (k < 1) raf = requestAnimationFrame(step)
+    }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+  }, [v])
+  return v == null ? 'no data' : rawLabel(stat, x)
 }
 
 const TIER_RANK = { legendary: 0, epic: 1, rare: 2, uncommon: 3, common: 4 }
@@ -374,17 +669,6 @@ function Coach({ st, rules }) {
       <p>{intro}</p>
       <p>This round is <b>{label}</b>: {rules.stats[stat].help.charAt(0).toLowerCase() + rules.stats[stat].help.slice(1)}. {low ? 'Lowest wins.' : 'Highest wins.'}</p>
       {card && <p>My pick: <b>{card.symbol}</b> with {rawLabel(stat, card.raw[stat])}. It's marked in your hand.</p>}
-    </div>
-  )
-}
-
-function Flip({ c, win, stat, low }) {
-  return (
-    <div className={`flipcard ${win ? 'win' : ''}`}>
-      <img src={c.image} alt="" />
-      <b>{c.symbol}</b>
-      <div className={`big ${c.value == null ? 'nodata' : ''}`}>{rawLabel(stat, c.value)}</div>
-      {c.trump && <small>was {rawLabel(stat, c.raw)} · {c.trump} {low ? '−' : '+'}{c.boost * 100}%</small>}
     </div>
   )
 }

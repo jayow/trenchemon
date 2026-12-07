@@ -47,6 +47,23 @@ def main():
         )
         rows += len(batch)
         page += 1
+
+    # The paged list leaves out coins with no market cap rank (CoinGecko does not rank wrapped,
+    # staked and bridged tokens, e.g. JitoSOL, wBTC, bridged HYPE). Ask for the Solana ones by id.
+    missing = [r[0] for r in con.execute(
+        """SELECT id FROM coins WHERE platforms LIKE '%"solana"%'
+           AND id NOT IN (SELECT id FROM markets WHERE snapshot_date = ?)""", (today,))]
+    added = 0
+    for i in range(0, len(missing), 100):
+        batch = cg.get("/coins/markets", vs_currency="usd", ids=",".join(missing[i:i + 100]), per_page=250,
+                       price_change_percentage="24h,7d,30d,1y")
+        priced = [c for c in batch if c.get("current_price") is not None]  # no price = dead coin, same as the paged list
+        con.executemany(
+            f"INSERT OR REPLACE INTO markets VALUES ({','.join('?' * (len(FIELDS) + 1))})",
+            [(today, *[_num(c.get(f)) for f in FIELDS]) for c in priced],
+        )
+        added += len(priced)
+    print(f"unranked Solana coins added by id: {added} of {len(missing)} asked")
     con.commit()
     print(f"coins listed: {len(coins)}, market rows: {rows}, pages: {page - 1}, api calls: {cg.calls}")
 

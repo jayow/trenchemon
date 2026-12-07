@@ -310,6 +310,7 @@ class Arena:
 
     async def run(self, match):
         await self.broadcast(match, "match")
+        await asyncio.sleep(2.5)   # VS screen and round call (web INTRO_MS)
         while not match.finished:
             for i, s in enumerate(match.sides):
                 if s.bot:
@@ -330,7 +331,7 @@ class Arena:
             result = match.resolve()
             await self.broadcast(match, "round", {"result": result})
             if not match.finished:
-                await asyncio.sleep(2.5)   # time to see the flip
+                await asyncio.sleep(8.5)   # time for the fight animation (web ROUND_MS)
         rewards = m.finish(con, match)
         for i, s in enumerate(match.sides):
             if not s.bot:
