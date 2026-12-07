@@ -362,7 +362,8 @@ button.icon { background: none; border: 0; font-size: 1.1rem; cursor: pointer; p
 @keyframes peek { to { transform: translateY(-34%); } }
 @keyframes peek-glow-epic { to { box-shadow: 0 -6px 30px var(--epic); } }
 @keyframes peek-glow-legendary { to { box-shadow: 0 -6px 34px var(--legendary); } }
-.reveal-grid { position: relative; perspective: 1400px; grid-template-columns: repeat(auto-fit, minmax(140px, 180px)); justify-content: center; }
+.reveal-grid { position: relative; perspective: 1400px; display: flex; flex-wrap: wrap; justify-content: center; }
+.reveal-grid > .flip { width: clamp(120px, calc((100% - 64px) / 5), 180px); }
 .flip { position: relative; animation: deal .5s cubic-bezier(.2, .8, .3, 1.2) both; animation-delay: calc(var(--i) * 90ms); }
 .flip-inner { display: grid; transform-style: preserve-3d; transition: transform .6s cubic-bezier(.3, 1.4, .5, 1); }
 .flip.on .flip-inner { transform: rotateY(180deg); }

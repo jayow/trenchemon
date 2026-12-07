@@ -5,7 +5,7 @@ import { sfx, isMuted, setMuted } from './sfx.js'
 const TABS = ['Home', 'Collection', 'Deck', 'Battle', 'Shop', 'Quests', 'Ranks', 'Profile', 'Fair', 'How to play']
 const TIER_LABEL = { legendary: 'Legendary', epic: 'Epic', rare: 'Rare', uncommon: 'Uncommon', common: 'Common' }
 
-export default function App({ ready, authed, login, logout, dev }) {
+export default function App({ ready, authed, login, logout, dev, x }) {
   const [tab, setTab] = useState('Home')
   const [me, setMe] = useState(null)
   const [rules, setRules] = useState(null)
@@ -26,13 +26,18 @@ export default function App({ ready, authed, login, logout, dev }) {
       .catch((e) => setErr(e.message))
   }, [authed])
 
+  // X is read from Privy by the server: after linking, or when the account already has X (logged in with X).
+  useEffect(() => {
+    if (me && x && (x.links || (x.linked && !me.x_handle))) api('/x/sync', {}).then(refresh).catch(() => {})
+  }, [x?.links, x?.linked, !!me])
+
   const run = (fn) => async (...a) => {
     setErr('')
     try { await fn(...a) } catch (e) { setErr(e.message) }
     refresh()
   }
   const startDemo = () => { setDemo(true); setTab('Battle') }
-  const ctx = { me, rules, refresh, run, setReveal, setTab, startDemo }
+  const ctx = { me, rules, refresh, run, setReveal, setTab, startDemo, x }
 
   if (!ready) return <div className="splash">Loading…</div>
   if (!authed) return <Landing login={login} rules={rules} dev={dev} />
@@ -917,8 +922,10 @@ function Ranks() {
   )
 }
 
-function Profile({ me, rules, run }) {
+function Profile({ me, rules, run, x }) {
   const link = `${location.origin}/?ref=${me.ref_code}`
+  const [name, setName] = useState(me.name)
+  const saveName = run(async () => api('/name', { name: name.trim() }))
   const equip = (slot, item) => run(async () => api('/equip', { slot, item }))
   const owned = me.cosmetics.filter((k) => !rules?.emotes[k])
   return (
@@ -927,6 +934,21 @@ function Profile({ me, rules, run }) {
         <h2>{me.name}</h2>
         {me.equipped.title && <p className="title">{rules?.titles[me.equipped.title]?.name}</p>}
         <p className="muted small">{me.wallet}</p>
+        {me.x_handle && <p><a href={`https://x.com/${me.x_handle}`} target="_blank" rel="noreferrer">@{me.x_handle}</a></p>}
+      </section>
+      <section className="panel">
+        <h2>Username</h2>
+        <p className="muted small">Shown in battles and on the leaderboard. 3 to 16 letters, numbers or _.</p>
+        <div className="row">
+          <input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} />
+          <button className="cta" disabled={name.trim() === me.name} onClick={saveName}>Save</button>
+        </div>
+      </section>
+      <section className="panel">
+        <h2>X account</h2>
+        {me.x_handle ? <p>Connected as <b>@{me.x_handle}</b>.</p>
+          : x ? <><p className="muted small">Link your X account to your profile.</p><button className="cta" onClick={x.link}>Connect X</button></>
+          : <p className="muted small">Connecting X needs a real login (not available in dev login).</p>}
       </section>
       <section className="panel">
         <h2>Refer friends</h2>

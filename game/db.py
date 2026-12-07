@@ -39,6 +39,8 @@ def connect(game_db=GAME_DB, cards_db=CARDS_DB):
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
+    if "x_handle" not in {r[1] for r in con.execute("PRAGMA table_info(players)")}:
+        con.execute("ALTER TABLE players ADD COLUMN x_handle TEXT")
     con.execute(f"ATTACH DATABASE '{Path(cards_db).as_uri()}?mode=ro' AS m")
     return con
 

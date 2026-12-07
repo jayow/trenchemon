@@ -168,16 +168,21 @@ _jwks = jwt.PyJWKClient(f"https://auth.privy.io/api/v1/apps/{PRIVY_APP_ID}/jwks.
 _wallets = {}
 
 
-def _privy_wallet(did):
-    """The user's Solana wallet address from the Privy API (cached)."""
-    if did in _wallets:
-        return _wallets[did]
+def _privy_user(did):
+    """The user's record from the Privy API (linked wallets, X and so on)."""
     auth = base64.b64encode(f"{PRIVY_APP_ID}:{PRIVY_APP_SECRET}".encode()).decode()
     req = urllib.request.Request(f"https://auth.privy.io/api/v1/users/{did}",
                                  headers={"privy-app-id": PRIVY_APP_ID, "Authorization": f"Basic {auth}",
                                           "User-Agent": "trenchemon-server/1.0"})  # Cloudflare blocks the urllib default
     with urllib.request.urlopen(req, timeout=15) as r:
-        user = json.load(r)
+        return json.load(r)
+
+
+def _privy_wallet(did):
+    """The user's Solana wallet address from the Privy API (cached)."""
+    if did in _wallets:
+        return _wallets[did]
+    user = _privy_user(did)
     for acct in user.get("linked_accounts", []):
         if acct.get("type") == "wallet" and acct.get("chain_type") == "solana":
             _wallets[did] = acct["address"]
@@ -217,7 +222,7 @@ async def me_pid(request: Request):
 def _profile(pid):
     p = economy.player(con, pid)
     return {
-        "name": p["name"], "wallet": p["wallet"], "gems": economy.balance(con, pid), "energy": economy.energy(con, pid),
+        "name": p["name"], "wallet": p["wallet"], "x_handle": p["x_handle"], "gems": economy.balance(con, pid), "energy": economy.energy(con, pid),
         "streak": p["streak"], "claimed_today": p["last_claim_day"] == today(), "next_streak_reward": _next_reward(p),
         "ref_code": p["ref_code"], "referrals": con.execute("SELECT count(*) FROM players WHERE referred_by = ?", (pid,)).fetchone()[0],
         "referrals_qualified": p["ref_bonus_paid"], "tutorial_done": bool(p["tutorial_done"]),
@@ -314,6 +319,26 @@ async def equip(request: Request):
     body = await request.json()
     economy.equip(con, await me_pid(request), body["slot"], body.get("item"))
     return {"ok": True}
+
+
+@app.post("/api/name")
+async def set_name(request: Request):
+    body = await request.json()
+    economy.set_name(con, await me_pid(request), body.get("name") if isinstance(body, dict) else None)
+    return {"ok": True}
+
+
+@app.post("/api/x/sync")
+async def x_sync(request: Request):
+    """Read the player's linked X account from Privy (never from the client) and store the handle."""
+    pid = await me_pid(request)
+    if pid.startswith("dev:"):
+        raise GameError("connecting X needs a real login")
+    user = await asyncio.to_thread(_privy_user, pid)
+    handle = next((a.get("username") for a in user.get("linked_accounts", []) if a.get("type") == "twitter_oauth"), None)
+    con.execute("UPDATE players SET x_handle = ? WHERE pid = ?", (handle, pid))
+    con.commit()
+    return {"x_handle": handle}
 
 
 # ---------- campaigns, leaderboard, rules, fairness ----------

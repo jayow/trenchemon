@@ -1,6 +1,6 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import { PrivyProvider, usePrivy } from '@privy-io/react-auth'
+import { PrivyProvider, useLinkAccount, usePrivy } from '@privy-io/react-auth'
 import { toSolanaWalletConnectors } from '@privy-io/react-auth/solana'
 import App from './App.jsx'
 import { setAuth } from './api.js'
@@ -9,9 +9,12 @@ import './styles.css'
 const PRIVY_APP_ID = import.meta.env.VITE_PRIVY_APP_ID
 
 function PrivyGate() {
-  const { ready, authenticated, login, logout, getAccessToken } = usePrivy()
+  const { ready, authenticated, login, logout, getAccessToken, user } = usePrivy()
+  const [xLinks, setXLinks] = React.useState(0) // bumps after X is linked, so the game reads it from the server
+  const { linkTwitter } = useLinkAccount({ onSuccess: ({ linkMethod }) => linkMethod === 'twitter' && setXLinks((n) => n + 1) })
   if (authenticated) setAuth(getAccessToken, null)
-  return <App ready={ready} authed={authenticated} login={login} logout={logout} />
+  return <App ready={ready} authed={authenticated} login={login} logout={logout}
+    x={{ link: linkTwitter, linked: !!user?.twitter, links: xLinks }} />
 }
 
 // Local testing without Privy: the server must run with DEV_LOGIN=1.

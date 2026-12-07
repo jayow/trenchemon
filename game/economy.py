@@ -3,6 +3,7 @@ Gems can never be sent between players: there is no function that moves Gems fro
 import datetime as dt
 import hashlib
 import json
+import re
 
 from . import pulls, rules
 from .db import now, pool_day, today
@@ -167,6 +168,19 @@ def buy_cosmetic(con, pid, item):
         raise GameError("already owned")
     spend(con, pid, rules.COSMETICS[item][2], "cosmetic", item)
     con.execute("INSERT INTO cosmetics VALUES (?, ?)", (pid, item))
+    con.commit()
+
+
+NAME_RE = re.compile(r"[A-Za-z0-9_]{3,16}")
+
+
+def set_name(con, pid, name):
+    """3 to 16 letters, digits or underscores, unique ignoring case (names show on the leaderboard)."""
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        raise GameError("username must be 3 to 16 letters, numbers or _")
+    if con.execute("SELECT 1 FROM players WHERE lower(name) = lower(?) AND pid != ?", (name, pid)).fetchone():
+        raise GameError("that username is taken")
+    con.execute("UPDATE players SET name = ? WHERE pid = ?", (name, pid))
     con.commit()
 
 
