@@ -7,6 +7,7 @@ Run: uvicorn game.server:app
 """
 import asyncio
 import base64
+import datetime as dt
 import json
 import os
 import sys
@@ -38,6 +39,28 @@ DEV_LOGIN = os.environ.get("DEV_LOGIN") == "1"
 app = FastAPI(title="Trenchemon")
 con = connect()
 economy.seed_campaigns(con, "2026-12-01 00:00:00", "2027-01-31 00:00:00")
+
+# Daily data job (CoinGecko index, holders, pool, card stats) runs inside this process so it shares the
+# data volume. Every 15 minutes: if today's (UTC) market snapshot is missing and it's past 00:30 UTC, run it.
+# Missed days and restarts catch up by themselves. Off unless DAILY_JOB=1 (keeps local dev from spending API calls).
+DAILY_JOB = os.environ.get("DAILY_JOB") == "1"
+
+
+async def _daily_loop():
+    while True:
+        now = dt.datetime.now(dt.timezone.utc)
+        latest = con.execute("SELECT max(snapshot_date) FROM m.markets").fetchone()[0]
+        if (latest or "") < now.date().isoformat() and (now.hour, now.minute) >= (0, 30):
+            print(f"daily job: latest snapshot {latest}, running", flush=True)
+            proc = await asyncio.create_subprocess_exec(sys.executable, "daily.py", cwd=ROOT / "inventory")
+            print(f"daily job: finished with exit code {await proc.wait()}", flush=True)
+        await asyncio.sleep(15 * 60)
+
+
+@app.on_event("startup")
+async def _start_daily_job():
+    if DAILY_JOB:
+        asyncio.create_task(_daily_loop())
 
 
 @app.exception_handler(GameError)

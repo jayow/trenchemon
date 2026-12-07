@@ -22,7 +22,7 @@ def _num(v):
 
 
 def main():
-    today = dt.date.today().isoformat()
+    today = dt.datetime.now(dt.timezone.utc).date().isoformat()  # UTC, same day as the pool and the server
     con = sqlite3.connect(DB)
     con.execute(f"CREATE TABLE IF NOT EXISTS markets (snapshot_date TEXT, {', '.join(f + ' ' for f in FIELDS)}, PRIMARY KEY (snapshot_date, id))")
     con.execute("CREATE TABLE IF NOT EXISTS coins (id TEXT PRIMARY KEY, symbol TEXT, name TEXT, platforms TEXT, first_seen TEXT)")
