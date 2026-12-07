@@ -218,6 +218,31 @@ class Match:
 
 # ----- creating and finishing matches (database side) -----
 
+def player_trump(con, pid, coin_id):
+    """The trump stablecoin a player brings, checked against what they own. None if they bring none."""
+    if not coin_id:
+        return None
+    row = con.execute("SELECT qty FROM stables WHERE pid = ? AND coin_id = ?", (pid, coin_id)).fetchone()
+    item = next((x for x in economy.stable_shop(con) if x["id"] == coin_id), None)
+    if not row or row["qty"] < 1 or not item:
+        raise economy.GameError("you don't have that stablecoin")
+    return {"coin_id": item["id"], "symbol": item["symbol"].upper(), "boost": item["boost"]}
+
+
+def _farmed(con, match, i):
+    """A win that pays nothing: the opponent quit before half the rounds were played, or this player already
+    got the daily limit of paid wins against the same human opponent (stops two-account win farming)."""
+    if match.forfeit is not None and len(match.log) < rules.ROUNDS // 2 + 1:
+        return True
+    opp = match.sides[1 - i]
+    if opp.bot:
+        return False
+    paid = con.execute("""SELECT count(*) FROM events e JOIN matches x ON x.id = e.data
+                          WHERE e.pid = ? AND e.type = 'win' AND x.day = ? AND (x.p1 = ? OR x.p2 = ?)""",
+                       (match.sides[i].pid, match.day, opp.pid, opp.pid)).fetchone()[0]
+    return paid >= rules.PAID_WINS_PER_OPPONENT
+
+
 def new_match(con, sides_in, match_id=None):
     """sides_in: list of dicts {pid, name, wallet, deck_uids, trump_coin} for humans; a missing second side means a bot.
     Uses 1 energy per human. Returns a Match."""
@@ -235,15 +260,10 @@ def new_match(con, sides_in, match_id=None):
         if not p["tutorial_done"]:
             tutorial = True
         deck = player_deck(con, s["pid"], s["deck_uids"])
-        trump = None
-        if s.get("trump_coin") and not tutorial:
-            row = con.execute("SELECT qty FROM stables WHERE pid = ? AND coin_id = ?", (s["pid"], s["trump_coin"])).fetchone()
-            item = next((x for x in economy.stable_shop(con) if x["id"] == s["trump_coin"]), None)
-            if not row or row["qty"] < 1 or not item:
-                raise economy.GameError("you don't have that stablecoin")
-            trump = {"coin_id": item["id"], "symbol": item["symbol"].upper(), "boost": item["boost"]}
-        economy.use_energy(con, s["pid"])
+        trump = player_trump(con, s["pid"], s.get("trump_coin")) if not tutorial else None
         sides.append(Side(s["pid"], p["name"], deck, trump, wallet=p["wallet"]))
+    for side in sides:   # only after every side checked out, so one bad side never costs the other energy
+        economy.use_energy(con, side.pid)
     bot = None
     if len(sides) == 1:
         bot = "easy" if tutorial else fair.bot_level(h)
@@ -279,7 +299,9 @@ def finish(con, match):
         for r in match.log:
             if r["winner"] == i:
                 con.execute("INSERT INTO events (pid, type, data) VALUES (?, 'round_win', ?)", (side.pid, json.dumps(r["cards"][i]["traits"])))
-        if match.winner == i:
+        if match.winner == i and _farmed(con, match, i):
+            rewards[i]["farmed"] = True
+        elif match.winner == i:
             gems = int(rules.WIN_GEMS * economy.win_multiplier(con))
             economy.add_gems(con, side.pid, gems, "win", match.id, commit=False)
             con.execute("INSERT INTO events (pid, type, data) VALUES (?, 'win', ?)", (side.pid, match.id))

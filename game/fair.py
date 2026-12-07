@@ -7,6 +7,7 @@ and anyone can recompute it later.
 import hashlib
 import json
 import secrets
+import time
 import urllib.request
 
 from . import rules
@@ -25,12 +26,25 @@ def day_seed(con, day):
     return day_seed(con, day)
 
 
-def latest_blockhash():
+_latest = {"at": 0.0, "value": None}
+
+
+def latest_blockhash(max_age=20):
+    """The newest finalized Solana blockhash and slot. The server refreshes it every few seconds in the
+    background (refresh_blockhash), so requests don't wait on the RPC; this only calls it when that copy is stale."""
+    if _latest["value"] and time.monotonic() - _latest["at"] < max_age:
+        return _latest["value"]
+    return refresh_blockhash()
+
+
+def refresh_blockhash():
     req = urllib.request.Request(SOLANA_RPC, headers={"content-type": "application/json"}, data=json.dumps(
         {"jsonrpc": "2.0", "id": 1, "method": "getLatestBlockhash", "params": [{"commitment": "finalized"}]}).encode())
     with urllib.request.urlopen(req, timeout=20) as r:
         res = json.load(r)["result"]
-    return res["value"]["blockhash"], res["context"]["slot"]
+    value = res["value"]["blockhash"], res["context"]["slot"]
+    _latest.update(at=time.monotonic(), value=value)
+    return value
 
 
 def digest(*parts):

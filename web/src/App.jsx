@@ -173,19 +173,71 @@ export function CardBack() {
   return <div className="card back"><img className="frame" src="/cards/back.webp" alt="" /></div>
 }
 
-function Reveal({ title, cards, rules, onClose }) {
-  const [shown, setShown] = useState(0)
-  useEffect(() => {
-    if (shown < cards.length) { const t = setTimeout(() => setShown(shown + 1), 450); return () => clearTimeout(t) }
-  }, [shown, cards.length])
+const TIER_POWER = { common: 0, uncommon: 1, rare: 2, epic: 3, legendary: 4 }
+const REDUCED = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+// Zigzag tear line across the top of the pack, as clip-path points (top piece and body share it).
+const TEAR = Array.from({ length: 13 }, (_, i) => [i * (100 / 12), 15 + (i % 2 ? 3 : -2) + ((i * 37) % 5) / 2])
+const tearTop = `polygon(0 0, 100% 0, ${[...TEAR].reverse().map(([x, y]) => `${x}% ${y}%`).join(', ')})`
+const tearBody = `polygon(${TEAR.map(([x, y]) => `${x}% ${y}%`).join(', ')}, 100% 100%, 0 100%)`
+
+function PackFace({ count }) {
   return (
-    <div className="modal" onClick={onClose}>
-      <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+    <div className="pack-face">
+      <img src="/brand/logo.webp" alt="" />
+      <b>Booster</b>
+      <span>{count} card{count === 1 ? '' : 's'}</span>
+    </div>
+  )
+}
+
+// Pack opening: sealed pack, tap to rip the top off, cards deal out face down, then flip one by one.
+function Reveal({ title, cards, rules, onClose }) {
+  const [stage, setStage] = useState(REDUCED ? 'open' : 'sealed') // sealed > ripping > open
+  const [shown, setShown] = useState(REDUCED ? cards.length : 0)
+  const best = Math.max(...cards.map((c) => TIER_POWER[c.tier] ?? 0))
+  const rip = () => {
+    if (stage !== 'sealed') return
+    sfx.rip()
+    setStage('ripping')
+    setTimeout(() => { sfx.whoosh(); setStage('open') }, 750)
+  }
+  useEffect(() => {
+    if (stage !== 'open' || shown >= cards.length) return
+    const t = setTimeout(() => {
+      const r = TIER_POWER[cards[shown].tier] ?? 0
+      r >= 3 ? sfx.gong() : sfx.flip()
+      setShown(shown + 1)
+    }, shown === 0 ? 700 : 520)
+    return () => clearTimeout(t)
+  }, [stage, shown, cards])
+  const done = stage === 'open' && shown >= cards.length
+  return (
+    <div className="modal" onClick={done ? onClose : undefined}>
+      <div className="modal-box reveal" onClick={(e) => e.stopPropagation()}>
         <h2>{title}</h2>
-        <div className="grid">
-          {cards.map((c, i) => i < shown ? <Card key={c.uid} card={c} rules={rules} /> : <CardBack key={c.uid} />)}
-        </div>
-        <button className="cta" onClick={onClose}>Nice</button>
+        {stage !== 'open' ? (
+          <div className={`pack-stage ${stage} best-${best}`} onClick={rip}>
+            <div className="pack">
+              <div className="pack-piece body" style={{ clipPath: tearBody }}><PackFace count={cards.length} /></div>
+              <div className="pack-piece top" style={{ clipPath: tearTop }}><PackFace count={cards.length} /></div>
+            </div>
+            <div className="pack-burst" />
+            {stage === 'sealed' && <p className="pack-hint">Tap to rip it open</p>}
+          </div>
+        ) : (
+          <div className="grid reveal-grid" onClick={() => !done && setShown(cards.length)}>
+            {cards.map((c, i) => (
+              <div key={c.uid} className={`flip tier-${c.tier} ${i < shown ? 'on' : ''}`} style={{ '--i': i }}>
+                <div className="flip-inner">
+                  <div className="flip-face back"><CardBack /></div>
+                  <div className="flip-face front"><Card card={c} rules={rules} /></div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {done ? <button className="cta" onClick={onClose}>Nice</button>
+          : stage === 'open' ? <button className="ghost" onClick={() => setShown(cards.length)}>Show all</button> : null}
       </div>
     </div>
   )
@@ -319,11 +371,11 @@ function Battle({ me, rules, refresh, demo, setDemo, setTab }) {
 
   useEffect(() => {
     let alive = true
-    socketUrl().then((url) => {
+    socketUrl().then(({ url, auth }) => {
       if (!alive) return
       const s = new WebSocket(url)
       ws.current = s
-      s.onopen = () => { if (demo) { setDemo(false); s.send(JSON.stringify({ type: 'demo' })) } }
+      s.onopen = () => { s.send(auth); if (demo) { setDemo(false); s.send(JSON.stringify({ type: 'demo' })) } }
       s.onmessage = (ev) => {
         const msg = JSON.parse(ev.data)
         if (msg.type === 'queued') { setQueuedFor(msg.seconds); setPhase('queued') }

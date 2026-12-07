@@ -165,4 +165,38 @@ for _ in range(60):
     elif mt.winner == 1:
         wins["easy"] += 1
 check(wins["hard"] > wins["easy"], f"hard bot beats easy bot more often ({wins})")
+# PvP safety: a bad side never costs the other player energy; farmed wins pay nothing
+con.execute("UPDATE players SET tutorial_done = 1, energy = 5 WHERE pid IN (?, ?)", (A[0], B[0]))
+con.commit()
+live = "SELECT uid FROM owned WHERE pid = ? AND coin_id IN (SELECT id FROM m.pool WHERE day = (SELECT max(day) FROM m.pool)) LIMIT 5"
+deck = [r["uid"] for r in con.execute(live, (A[0],))]
+deck_b = [r["uid"] for r in con.execute(live, (B[0],))]
+ea, eb = economy.energy(con, A[0])["energy"], economy.energy(con, B[0])["energy"]
+raises(lambda: m.new_match(con, [{"pid": A[0], "deck_uids": deck}, {"pid": B[0], "deck_uids": deck_b, "trump_coin": "usd-coin"}]),
+       "PvP with a trump the player doesn't own fails")
+con.rollback()
+check(economy.energy(con, A[0])["energy"] == ea and economy.energy(con, B[0])["energy"] == eb, "and costs nobody energy")
+
+
+def pvp(quit_after=None):
+    x = m.new_match(con, [{"pid": A[0], "deck_uids": deck}, {"pid": B[0], "deck_uids": deck_b}])
+    while not x.finished:
+        if quit_after is not None and len(x.log) == quit_after:
+            x.leave(1)
+            break
+        x.bot_pick(0)
+        x.bot_pick(1)
+        x.resolve()
+    return x, m.finish(con, x)
+
+
+x, r = pvp(quit_after=1)
+check(x.winner == 0 and r[0].get("farmed") and "gems" not in r[0], "opponent quitting after 1 round pays the winner nothing")
+con.execute("UPDATE players SET energy = 10 WHERE pid IN (?, ?)", (A[0], B[0]))
+paid = 0
+for _ in range(8):
+    x, r = pvp(quit_after=3)   # quits late enough to count, so only the daily cap stops it
+    paid += "gems" in r[0]
+check(paid == rules.PAID_WINS_PER_OPPONENT, f"only {rules.PAID_WINS_PER_OPPONENT} paid wins a day against the same player ({paid})")
+
 print("\nall checks passed")

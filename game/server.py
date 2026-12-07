@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 
 import jwt
-from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -57,15 +57,48 @@ async def _daily_loop():
         await asyncio.sleep(15 * 60)
 
 
+async def _blockhash_loop():
+    """Keep a fresh Solana blockhash in memory so packs and matches never wait on the public RPC."""
+    while True:
+        try:
+            await asyncio.to_thread(fair.refresh_blockhash)
+        except Exception as e:
+            print(f"blockhash refresh failed: {e}", flush=True)
+        await asyncio.sleep(5)
+
+
 @app.on_event("startup")
-async def _start_daily_job():
+async def _start_background_jobs():
+    asyncio.create_task(_blockhash_loop())
     if DAILY_JOB:
         asyncio.create_task(_daily_loop())
 
 
+# One shared connection: a request that fails partway must undo its own writes, or the next commit
+# anywhere would save them (e.g. Gems taken for a pack with no cards given).
 @app.exception_handler(GameError)
 async def game_error(_, e):
+    con.rollback()
     return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.exception_handler(Exception)
+async def server_error(_, e):
+    con.rollback()
+    print(f"server error: {e!r}", flush=True)
+    return JSONResponse({"error": "server error"}, status_code=500)
+
+
+SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+                    "Referrer-Policy": "strict-origin-when-cross-origin"}
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    res = await call_next(request)
+    for k, v in SECURITY_HEADERS.items():
+        res.headers.setdefault(k, v)
+    return res
 
 
 # ---------- auth ----------
@@ -105,13 +138,15 @@ def identify(token=None, dev=None):
     return claims["sub"], _privy_wallet(claims["sub"])
 
 
-def who(authorization: str = Header(None), x_dev_wallet: str = Header(None)):
-    token = authorization.split(" ", 1)[1] if authorization and " " in authorization else None
-    return identify(token, x_dev_wallet)
+async def who(request: Request):
+    """Login check off the event loop: the first login of an account calls Privy, which can take seconds."""
+    auth = request.headers.get("authorization")
+    token = auth.split(" ", 1)[1] if auth and " " in auth else None
+    return await asyncio.to_thread(identify, token, request.headers.get("x-dev-wallet"))
 
 
-def me_pid(request: Request):
-    pid, _ = who(request.headers.get("authorization"), request.headers.get("x-dev-wallet"))
+async def me_pid(request: Request):
+    pid, _ = await who(request)
     economy.player(con, pid)
     return pid
 
@@ -144,19 +179,20 @@ def _next_reward(p):
 @app.post("/api/join")
 async def join(request: Request):
     body = await request.json() if await request.body() else {}
-    pid, wallet = who(request.headers.get("authorization"), request.headers.get("x-dev-wallet"))
-    _, starter = economy.join(con, pid, wallet, body.get("ref"))
+    pid, wallet = await who(request)
+    ref = body.get("ref") if isinstance(body, dict) else None
+    _, starter = economy.join(con, pid, wallet, ref if isinstance(ref, str) else None)
     return {"profile": _profile(pid), "starter": _with_cards(starter) if starter else None}
 
 
 @app.get("/api/me")
 async def me(request: Request):
-    return _profile(me_pid(request))
+    return _profile(await me_pid(request))
 
 
 @app.post("/api/claim")
 async def claim(request: Request):
-    res = economy.claim_daily(con, me_pid(request))
+    res = economy.claim_daily(con, await me_pid(request))
     if res["streak_card"]:
         res["streak_card"] = _with_cards([res["streak_card"]])[0]
     return res
@@ -171,7 +207,7 @@ def _with_cards(items):
 
 @app.get("/api/collection")
 async def collection(request: Request):
-    pid = me_pid(request)
+    pid = await me_pid(request)
     rows = [dict(r) for r in con.execute("SELECT uid, coin_id, mint_no, pulled_tier FROM owned WHERE pid = ? ORDER BY uid DESC", (pid,))]
     tiers = {r["id"]: r["tier"] for r in con.execute("SELECT id, tier FROM m.pool WHERE day = ?", (pool_day(con),))}
     return [{**c, "tier": tiers.get(c["coin_id"], c["pulled_tier"])} for c in _with_cards(rows)]
@@ -188,12 +224,12 @@ async def shop():
 
 @app.post("/api/shop/pack")
 async def buy_pack(request: Request):
-    return _with_cards(economy.buy_pack(con, me_pid(request)))
+    return _with_cards(economy.buy_pack(con, await me_pid(request)))
 
 
 @app.post("/api/shop/energy")
 async def buy_energy(request: Request):
-    pid = me_pid(request)
+    pid = await me_pid(request)
     economy.buy_energy(con, pid)
     return economy.energy(con, pid)
 
@@ -201,21 +237,21 @@ async def buy_energy(request: Request):
 @app.post("/api/shop/stable")
 async def buy_stable(request: Request):
     body = await request.json()
-    economy.buy_stable(con, me_pid(request), body["coin_id"])
+    economy.buy_stable(con, await me_pid(request), body["coin_id"])
     return {"ok": True}
 
 
 @app.post("/api/shop/cosmetic")
 async def buy_cosmetic(request: Request):
     body = await request.json()
-    economy.buy_cosmetic(con, me_pid(request), body["item"])
+    economy.buy_cosmetic(con, await me_pid(request), body["item"])
     return {"ok": True}
 
 
 @app.post("/api/equip")
 async def equip(request: Request):
     body = await request.json()
-    economy.equip(con, me_pid(request), body["slot"], body.get("item"))
+    economy.equip(con, await me_pid(request), body["slot"], body.get("item"))
     return {"ok": True}
 
 
@@ -223,13 +259,13 @@ async def equip(request: Request):
 
 @app.get("/api/campaigns")
 async def campaigns(request: Request):
-    return economy.campaigns(con, me_pid(request))
+    return economy.campaigns(con, await me_pid(request))
 
 
 @app.post("/api/campaigns/claim")
 async def claim_campaign(request: Request):
     body = await request.json()
-    return {"gems": economy.claim_campaign(con, me_pid(request), body["id"], body.get("code"))}
+    return {"gems": economy.claim_campaign(con, await me_pid(request), body["id"], body.get("code"))}
 
 
 @app.get("/api/leaderboard")
@@ -262,7 +298,7 @@ async def fairness():
 
 @app.get("/api/fairness/mine")
 async def my_pulls(request: Request):
-    pid = me_pid(request)
+    pid = await me_pid(request)
     p = economy.player(con, pid)
     out = []
     for r in con.execute("SELECT day, nonce, kind, blockhash, slot FROM pulls WHERE pid = ? ORDER BY ts DESC LIMIT 50", (pid,)):
@@ -281,6 +317,7 @@ class Arena:
         self.sockets = {}         # pid -> websocket
         self.matches = {}         # pid -> (Match, side index)
         self.events = {}          # match id -> asyncio.Event (set when a pick arrives)
+        self.queueing = set()     # pids with a queue request in progress (one at a time)
 
     async def send(self, pid, msg):
         ws = self.sockets.get(pid)
@@ -293,8 +330,19 @@ class Arena:
     async def queue(self, pid, ws, side_in):
         if pid in self.matches:
             raise GameError("already in a match")
+        if pid in self.queueing:
+            raise GameError("already looking for a match")
+        self.queueing.add(pid)
+        try:
+            await self._queue(pid, ws, side_in)
+        finally:
+            self.queueing.discard(pid)
+
+    async def _queue(self, pid, ws, side_in):
         p = economy.player(con, pid)
-        m.player_deck(con, pid, side_in["deck_uids"])        # validate before waiting
+        m.player_deck(con, pid, side_in["deck_uids"])        # validate deck and trump before waiting, so a bad
+        if p["tutorial_done"]:                               # side can never break a match for the player it meets
+            m.player_trump(con, pid, side_in["trump_coin"])
         if economy.energy(con, pid)["energy"] <= 0:
             raise GameError("no energy left")
         if not p["tutorial_done"]:
@@ -355,7 +403,12 @@ class Arena:
             await self.broadcast(match, "round", {"result": result})
             if not match.finished:
                 await asyncio.sleep(8.5)   # time for the fight animation (web ROUND_MS)
-        rewards = m.finish(con, match)
+        try:
+            rewards = m.finish(con, match)
+        except Exception as e:
+            con.rollback()
+            print(f"match {match.id}: finish failed: {e!r}", flush=True)
+            rewards = {0: {}, 1: {}}
         for i, s in enumerate(match.sides):
             if not s.bot:
                 r = rewards[i]
@@ -392,36 +445,59 @@ class Arena:
 arena = Arena()
 
 
+MSG_PER_10S = 40   # a player sends a few messages a round; far above that is a flood
+
+
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
+    """First message must be {"type": "auth", "token"} (or "dev" with DEV_LOGIN=1); tokens stay out of URLs and logs."""
     await ws.accept()
     try:
-        pid, _ = identify(ws.query_params.get("token"), ws.query_params.get("dev"))
+        first = await asyncio.wait_for(ws.receive_json(), timeout=10)
+        if not isinstance(first, dict) or first.get("type") != "auth":
+            raise ValueError("auth first")
+        pid, _ = await asyncio.to_thread(identify, first.get("token"), first.get("dev"))
         economy.player(con, pid)
     except Exception:
-        await ws.send_json({"type": "error", "error": "login required"})
-        return await ws.close()
+        try:
+            await ws.send_json({"type": "error", "error": "login required"})
+            await ws.close()
+        except Exception:
+            pass
+        return
     arena.sockets[pid] = ws
     if pid in arena.matches:   # reconnect into a running match
         match, i = arena.matches[pid]
         await ws.send_json({"type": "match", "state": match.view(i)})
+    window, count = time.monotonic(), 0
     try:
         while True:
             msg = await ws.receive_json()
+            count += 1
+            if time.monotonic() - window > 10:
+                window, count = time.monotonic(), 1
+            if count > MSG_PER_10S:
+                await ws.close(code=1008)
+                break
             try:
+                if not isinstance(msg, dict):
+                    raise GameError("bad message")
                 if msg["type"] == "queue":
                     asyncio.create_task(_safe(pid, arena.queue(pid, ws, {"pid": pid, "deck_uids": msg["deck"], "trump_coin": msg.get("trump")})))
                 elif msg["type"] == "demo":
                     asyncio.create_task(_safe(pid, arena.demo(pid)))
                 elif msg["type"] == "pick":
-                    await arena.pick(pid, msg["uid"], msg.get("trump", False))
+                    await arena.pick(pid, msg["uid"], bool(msg.get("trump", False)))
                 elif msg["type"] == "emote":
-                    await arena.emote(pid, msg["text"])
+                    await arena.emote(pid, str(msg["text"]))
                 elif msg["type"] == "leave":
                     arena.leave(pid)
-            except (GameError, KeyError) as e:
-                await ws.send_json({"type": "error", "error": str(e)})
-    except WebSocketDisconnect:
+            except Exception as e:
+                con.rollback()
+                await ws.send_json({"type": "error", "error": str(e) if isinstance(e, GameError) else "bad message"})
+    except Exception:
+        pass   # disconnect, or a frame that isn't JSON
+    finally:
         if arena.sockets.get(pid) is ws:
             arena.sockets.pop(pid, None)
         if arena.waiting and arena.waiting[0] == pid:
@@ -432,8 +508,11 @@ async def ws_endpoint(ws: WebSocket):
 async def _safe(pid, coro):
     try:
         await coro
-    except GameError as e:
-        await arena.send(pid, {"type": "error", "error": str(e)})
+    except Exception as e:
+        con.rollback()
+        if not isinstance(e, GameError):
+            print(f"queue error for {pid}: {e!r}", flush=True)
+        await arena.send(pid, {"type": "error", "error": str(e) if isinstance(e, GameError) else "something went wrong"})
 
 
 # ---------- web app ----------

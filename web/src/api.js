@@ -26,11 +26,11 @@ export async function api(path, body) {
   return data
 }
 
+// The login goes in the first message, not the URL, so tokens never land in server logs.
 export async function socketUrl() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   const t = await getToken()
-  const q = t ? `token=${encodeURIComponent(t)}` : `dev=${encodeURIComponent(devWallet || '')}`
-  return `${proto}://${location.host}/ws?${q}`
+  return { url: `${proto}://${location.host}/ws`, auth: JSON.stringify(t ? { type: 'auth', token: t } : { type: 'auth', dev: devWallet || '' }) }
 }
 
 export const fmt = (n) => {

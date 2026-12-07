@@ -27,6 +27,7 @@ ENERGY_REFILL_PRICE = 75
 ROUNDS = 5
 DECK_SIZE = 5
 PICK_SECONDS = 20
+PAID_WINS_PER_OPPONENT = 3  # paid wins a day against the same human opponent
 QUEUE_SECONDS = 15          # wait for a real player before a bot takes the seat
 WIN_GEMS = 5
 DROP_CHANCE_BP = {"easy": 500, "medium": 500, "hard": 1000, "player": 500}
