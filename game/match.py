@@ -247,7 +247,7 @@ def new_match(con, sides_in, match_id=None):
     bot = None
     if len(sides) == 1:
         bot = "easy" if tutorial else fair.bot_level(h)
-        sides.append(Side(f"bot:{bot}", f"Trench Bot ({bot})", bot_deck(con, h), bot=bot))
+        sides.append(Side(f"bot:{bot}", "Trench Bot", bot_deck(con, h), bot=bot))
     con.execute("INSERT INTO matches (id, day, p1, p2, bot_level, stats, blockhash) VALUES (?,?,?,?,?,?,?)",
                 (match_id, day, sides[0].pid, sides[1].pid, bot, json.dumps(stats), blockhash))
     con.commit()

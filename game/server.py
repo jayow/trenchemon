@@ -223,7 +223,7 @@ async def game_rules():
             "emotes": rules.EMOTES, "x_handle": rules.X_HANDLE,
             "numbers": {k: getattr(rules, k) for k in ("PACK_PRICE", "DAILY_GEMS", "STARTER_GEMS", "ENERGY_MAX", "ENERGY_REFILL_HOURS",
                                                         "ENERGY_REFILL_PRICE", "WIN_GEMS", "ROUNDS", "DECK_SIZE", "PICK_SECONDS",
-                                                        "REFERRAL_WELCOME", "REFERRAL_BONUS", "REFERRAL_CUT", "REFERRAL_CUT_DAILY_CAP",
+                                                        "REFERRAL_WELCOME", "REFERRAL_BONUS", "REFERRAL_CUT", "REFERRAL_CUT_DAILY_CAP", "QUEUE_SECONDS",
                                                         "DEMO_PICK_SECONDS")},
             "data_day": stats_day(con)}
 

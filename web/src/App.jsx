@@ -313,6 +313,7 @@ function Battle({ me, rules, refresh, demo, setDemo, setTab }) {
   const [phase, setPhase] = useState('lobby') // lobby | queued | arena
   const [init, setInit] = useState(null)
   const [error, setError] = useState('')
+  const [queuedFor, setQueuedFor] = useState(15)
   const ws = useRef(null)
   const subs = useRef(new Set())
 
@@ -325,7 +326,7 @@ function Battle({ me, rules, refresh, demo, setDemo, setTab }) {
       s.onopen = () => { if (demo) { setDemo(false); s.send(JSON.stringify({ type: 'demo' })) } }
       s.onmessage = (ev) => {
         const msg = JSON.parse(ev.data)
-        if (msg.type === 'queued') setPhase('queued')
+        if (msg.type === 'queued') { setQueuedFor(msg.seconds); setPhase('queued') }
         if (msg.type === 'match') { setError(''); setInit(msg.state); setPhase('arena') }
         if (msg.type === 'error') { setError(msg.error); setPhase((p) => (p === 'queued' ? 'lobby' : p)) }
         subs.current.forEach((f) => f(msg))
@@ -368,6 +369,50 @@ function Battle({ me, rules, refresh, demo, setDemo, setTab }) {
       </div>
       {!me.tutorial_done && <p className="note">First match is a practice round against an easy bot.</p>}
       {error && <div className="error">{error}</div>}
+      {phase === 'queued' && <MatchFinder seconds={queuedFor} onCancel={() => { sfx.select(); send({ type: 'leave' }); setPhase('lobby') }} />}
+    </div>
+  )
+}
+
+const TIPS = [
+  'Each card plays only once, so save your monster for the stat it rules.',
+  'One round is flipped: the lowest value wins it. Tiny caps shine there.',
+  'Their 5 cards are shown up top. Guess what they will throw next.',
+  'Missing data always loses the round. Check a card before you bring it.',
+  'Rekt counts how far a coin fell from its top. Old memes love this stat.',
+  'Comeback is the bounce from the bottom. Survivors win it.',
+  'Fame is how many people watch the coin on CoinGecko.',
+  'Bring a stablecoin as a trump to boost one card, once per match.',
+  'Values are real CoinGecko data, refreshed every day. Yesterday\'s pick may not win today.',
+  'Pump 24H swings every day. A red card today can be a hero tomorrow.',
+  'Holders counts wallets on Solana. Community coins punch above their size.',
+  'Win a match for Gems and a chance at a free card.',
+]
+
+// Fullscreen while the server looks for an opponent: Digby digs, the clock runs, a tip changes every few seconds.
+function MatchFinder({ seconds, onCancel }) {
+  const [t, setT] = useState(0)
+  const [tip, setTip] = useState(() => Math.floor(Math.random() * TIPS.length))
+  useEffect(() => {
+    const start = Date.now()
+    const id = setInterval(() => setT(Math.floor((Date.now() - start) / 1000)), 250)
+    const tipId = setInterval(() => setTip((i) => (i + 1 + Math.floor(Math.random() * (TIPS.length - 1))) % TIPS.length), 6000)
+    return () => { clearInterval(id); clearInterval(tipId) }
+  }, [])
+  const left = Math.max(0, seconds - t)
+  return (
+    <div className="overlay finder">
+      <div className="finder-box">
+        <div className="finder-dig">
+          <i className="finder-card c1" /><i className="finder-card c2" /><i className="finder-card c3" />
+          <img src="/brand/digby-dig.webp" alt="" />
+        </div>
+        <h2 className="finder-title">Finding an opponent<span className="dots"><i>.</i><i>.</i><i>.</i></span></h2>
+        <div className="finder-clock">{String(Math.floor(t / 60)).padStart(2, '0')}:{String(t % 60).padStart(2, '0')}</div>
+        <p className="muted small">{left > 0 ? `A Trench Bot takes the seat in ${left}s if nobody shows up` : 'Calling in a Trench Bot…'}</p>
+        <div className="finder-tip" key={tip}><b>Tip</b> {TIPS[tip]}</div>
+        <button className="ghost" onClick={onCancel}>Cancel</button>
+      </div>
     </div>
   )
 }
@@ -862,6 +907,7 @@ function HowTo({ rules, startDemo }) {
           <li>One round per match is flipped and marked ↓ lowest: the smallest value wins it. You see which one at the start.</li>
           <li>Win more rounds to win the match ({n.WIN_GEMS} Gems and a chance at a free card). Equal rounds is a draw.</li>
           <li>Trumps: bring one stablecoin to make one card's value better once (+20% means 20% higher, or 20% lower in the lowest round). It's used up.</li>
+          <li>If nobody is found within {n.QUEUE_SECONDS} seconds, a Trench Bot takes the other seat.</li>
           <li>Energy: {n.ENERGY_MAX} battles, full refill every {n.ENERGY_REFILL_HOURS} hours.</li>
         </ol>
       </section>

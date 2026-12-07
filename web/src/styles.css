@@ -307,3 +307,23 @@ button.icon { background: none; border: 0; font-size: 1.1rem; cursor: pointer; p
   .fight .slot { width: 40vw; } .fight .stage { gap: 4vw; } .fight .count { font-size: 1.8rem; }
   .fight .verdict { font-size: 2.2rem; } .fight .stage-vs { font-size: 2rem; } .fight-title b { font-size: 1.3rem; } .fight-title span { font-size: .8rem; }
 }
+
+/* Matchmaking: fullscreen while looking for an opponent */
+.finder { background: radial-gradient(circle at 50% 40%, #2a1a0e 0, #0d0907 70%); z-index: 40; }
+.finder-box { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding: 20px; max-width: 520px; }
+.finder-dig { position: relative; width: 190px; margin: 30px 0 36px; }
+.finder-dig img { position: relative; z-index: 2; width: 100%; display: block; animation: dig-bob 1s ease-in-out infinite; }
+.finder-card { position: absolute; left: 50%; top: 50%; width: 46px; aspect-ratio: 1478 / 2263; margin: -35px 0 0 -23px;
+  background: url(/cards/back.webp) center / cover; border-radius: 4px; box-shadow: 0 4px 10px #000a; animation: orbit 2.4s linear infinite; }
+.finder-card.c2 { animation-delay: -.8s; } .finder-card.c3 { animation-delay: -1.6s; }
+@keyframes orbit { from { transform: rotate(0) translateX(130px) rotate(0) } to { transform: rotate(360deg) translateX(130px) rotate(-360deg) } }
+@keyframes dig-bob { 50% { transform: translateY(6px) rotate(-3deg) } }
+.finder-title { font: 700 2.4rem 'Barlow Condensed', sans-serif; text-transform: uppercase; margin: 6px 0 0; letter-spacing: .02em; }
+.finder-title .dots i { font-style: normal; animation: blink 1.2s infinite; }
+.finder-title .dots i:nth-child(2) { animation-delay: .2s; } .finder-title .dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 0%, 100% { opacity: .2 } 50% { opacity: 1 } }
+.finder-clock { font: 700 4.2rem/1 'Barlow Condensed', sans-serif; font-variant-numeric: tabular-nums; letter-spacing: .04em; color: var(--accent); text-shadow: 0 3px 0 #000a, 0 0 18px #f5b84155; }
+.finder-tip { background: #1d140e; border: 1px solid #3a2a1c; border-radius: 10px; padding: 12px 16px; max-width: 440px; animation: fadein .5s; }
+.finder-tip b { color: var(--accent); margin-right: 6px; text-transform: uppercase; font-size: .8rem; letter-spacing: .08em; }
+@keyframes fadein { from { opacity: 0; transform: translateY(4px) } }
+@media (prefers-reduced-motion: reduce) { .finder-card, .finder-dig img { animation: none; } .finder-card { display: none; } }
