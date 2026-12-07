@@ -58,6 +58,7 @@ const play = (fn) => (...a) => { if (!muted) try { fn(...a) } catch { /* audio n
 
 export const sfx = {
   select: play(() => tone('square', 660, 990, 0.08, 0.08)),
+  tear: play(() => noise(0.06, 0.28, 'highpass', 2200 + Math.random() * 1500, 5000)),
   rip: play(() => { for (let i = 0; i < 9; i++) noise(0.05, 0.3, 'highpass', 1800 + i * 300, 4500, i * 0.045); noise(0.4, 0.2, 'bandpass', 600, 3500) }),
   whoosh: play(() => noise(0.35, 0.35, 'bandpass', 400, 2400)),
   flip: play(() => { noise(0.05, 0.3, 'highpass', 2500, 4000); noise(0.05, 0.25, 'highpass', 2500, 4000, 0.07) }),

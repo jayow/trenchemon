@@ -328,35 +328,41 @@ button.icon { background: none; border: 0; font-size: 1.1rem; cursor: pointer; p
 @keyframes fadein { from { opacity: 0; transform: translateY(4px) } }
 @media (prefers-reduced-motion: reduce) { .finder-card, .finder-dig img { animation: none; } .finder-card { display: none; } }
 
-/* Pack opening */
-.pack-stage { position: relative; display: grid; place-items: center; padding: 30px 0 10px; cursor: pointer; user-select: none; }
-.pack { position: relative; width: min(240px, 60vw); aspect-ratio: 1478 / 2263; filter: drop-shadow(0 18px 24px #000c); }
+/* Pack opening: real pack art (made in Flow) split along a tear line; the top strip rips off */
+.pack-stage { position: relative; display: grid; place-items: center; padding: 34px 0 8px; cursor: pointer; user-select: none; }
+.pack { position: relative; width: min(250px, 62vw); aspect-ratio: 584 / 996; filter: drop-shadow(0 18px 22px #000c); }
 .pack-stage.sealed .pack { animation: pack-wobble 1.6s ease-in-out infinite; }
 .pack-stage.sealed:hover .pack { animation-duration: .5s; }
-.pack-piece { position: absolute; inset: 0; }
-.pack-face { position: absolute; inset: 0; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
-  background: linear-gradient(115deg, #3a2614 0%, #c98a2e 18%, #ffe29a 26%, #b8741f 34%, #4a2f15 52%, #d99a3a 70%, #fff0b8 76%, #a8661a 84%, #3a2614 100%);
-  background-size: 220% 220%; border: 3px solid #ffd27a; box-shadow: inset 0 0 0 6px #0004, inset 0 0 40px #0007; }
-.pack-stage.sealed .pack-face { animation: foil 3s linear infinite; }
-.pack-face::before, .pack-face::after { content: ''; position: absolute; left: 0; right: 0; height: 9%; background: repeating-linear-gradient(90deg, #0005 0 6px, #fff3 6px 9px); }
-.pack-face::before { top: 0; } .pack-face::after { bottom: 0; }
-.pack-face img { width: 78%; filter: drop-shadow(0 4px 0 #000a); }
-.pack-face b { font: 800 2rem/1 'Barlow Condensed', sans-serif; text-transform: uppercase; letter-spacing: .08em; color: #2a1606; text-shadow: 0 1px 0 #fff8; }
-.pack-face span { font-weight: 700; color: #2a1606; font-size: .9rem; text-transform: uppercase; letter-spacing: .1em; }
-.pack-stage.ripping .pack-piece.top { animation: rip-top .75s cubic-bezier(.3, .6, .4, 1) forwards; }
-.pack-stage.ripping .pack-piece.body { animation: rip-body .75s ease-in forwards; }
-.pack-burst { position: absolute; left: 50%; top: 40%; width: 10px; height: 10px; border-radius: 50%; pointer-events: none; opacity: 0; transform: translate(-50%, -50%); }
-.pack-stage.ripping .pack-burst { animation: burst .75s ease-out forwards; background: radial-gradient(circle, #fff 0, #ffd27a 30%, transparent 70%); }
-.pack-stage.ripping.best-3 .pack-burst { background: radial-gradient(circle, #fff 0, var(--epic) 30%, transparent 70%); }
-.pack-stage.ripping.best-4 .pack-burst { background: radial-gradient(circle, #fff 0, var(--legendary) 30%, transparent 70%); }
-.pack-hint { margin: 18px 0 0; font-weight: 700; color: var(--accent); animation: hint-blink 1.2s ease-in-out infinite; }
+.pack-piece { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pack-edge { position: absolute; inset: 0; background: linear-gradient(90deg, #c9cbd4, #fff, #aeb2bd, #fff, #c4c7d0); opacity: 0; filter: drop-shadow(0 1px 1px #0008); }
+.pack-peek { position: absolute; left: 14%; right: 14%; top: 13%; transform: translateY(8%); }
+.pack-peek .card { box-shadow: 0 0 0 transparent; }
+/* the tear: anticipation squeeze, left corner lifts as the tear runs right, then the strip flies off */
+.pack-stage.ripping .pack { animation: pack-squeeze 1.9s ease-out forwards; }
+.tear-seg { position: absolute; inset: 0; }
+.tear-seg > img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pack-stage { touch-action: none; }
+.tear-seg { transition: transform .14s ease-out; }
+.tear-seg.on { transform: rotate(7deg) translateY(-1px); }
+.pack-stage.tearing .pack { animation: none; }
+.pack-stage.ripping .tear-seg:not(.on) { animation: peel .3s cubic-bezier(.3, .6, .5, 1) forwards; animation-delay: calc(.12s + (7 - var(--k)) * 55ms); }
+.pack-stage.ripping .pack-piece.top { transform-origin: 100% 10%; animation: strip-off .55s cubic-bezier(.5, 0, .8, .6) .62s forwards; }
+.pack-stage.ripping .pack-edge { animation: edge-in .25s ease-out .2s forwards; }
+.pack-stage.ripping .pack-peek { animation: peek 1s cubic-bezier(.2, .8, .3, 1) .85s forwards; }
+.pack-stage.ripping.best-3 .pack-peek .card { animation: peek-glow-epic 1s ease-out .85s forwards; }
+.pack-stage.ripping.best-4 .pack-peek .card { animation: peek-glow-legendary 1s ease-out .85s forwards; }
+.pack-hint { margin: 16px 0 0; font-weight: 700; color: var(--accent); animation: hint-blink 1.2s ease-in-out infinite; }
 @keyframes pack-wobble { 0%, 100% { transform: rotate(-2deg) translateY(0); } 50% { transform: rotate(2deg) translateY(-6px); } }
-@keyframes foil { from { background-position: 0% 50%; } to { background-position: 220% 50%; } }
-@keyframes rip-top { 0% { transform: none; } 25% { transform: translate(-4px, -2px) rotate(-3deg); } 100% { transform: translate(140px, -160px) rotate(38deg); opacity: 0; } }
-@keyframes rip-body { 0%, 30% { transform: none; } 45% { transform: translateY(4px) scale(1.02); } 100% { transform: translateY(70px) scale(.92); opacity: 0; } }
-@keyframes burst { 0% { opacity: 0; width: 10px; height: 10px; } 30% { opacity: 1; } 100% { opacity: 0; width: 520px; height: 520px; } }
 @keyframes hint-blink { 50% { opacity: .45; } }
-.reveal-grid { perspective: 1400px; grid-template-columns: repeat(auto-fit, minmax(140px, 180px)); justify-content: center; }
+@keyframes pack-squeeze { 0% { transform: none; } 6% { transform: scale(.98, 1.01) rotate(-1deg); } 30% { transform: rotate(1.5deg); }
+  36% { transform: translateY(5px); } 44% { transform: none; } 80% { transform: none; opacity: 1; } 100% { transform: translateY(30px) scale(.94); opacity: 0; } }
+@keyframes peel { to { transform: rotate(7deg) translateY(-1px); } }
+@keyframes strip-off { 0% { transform: none; } 100% { transform: translate(120px, -210px) rotate(55deg); opacity: 0; } }
+@keyframes edge-in { to { opacity: .9; } }
+@keyframes peek { to { transform: translateY(-34%); } }
+@keyframes peek-glow-epic { to { box-shadow: 0 -6px 30px var(--epic); } }
+@keyframes peek-glow-legendary { to { box-shadow: 0 -6px 34px var(--legendary); } }
+.reveal-grid { position: relative; perspective: 1400px; grid-template-columns: repeat(auto-fit, minmax(140px, 180px)); justify-content: center; }
 .flip { position: relative; animation: deal .5s cubic-bezier(.2, .8, .3, 1.2) both; animation-delay: calc(var(--i) * 90ms); }
 .flip-inner { display: grid; transform-style: preserve-3d; transition: transform .6s cubic-bezier(.3, 1.4, .5, 1); }
 .flip.on .flip-inner { transform: rotateY(180deg); }
@@ -367,8 +373,8 @@ button.icon { background: none; border: 0; font-size: 1.1rem; cursor: pointer; p
 .flip.on.tier-epic::after { background: radial-gradient(closest-side, #b26bffaa, transparent); animation: glow-in .8s ease-out forwards, glow-pulse 1.6s ease-in-out .8s infinite; }
 .flip.on.tier-legendary::after { background: radial-gradient(closest-side, #ffb627cc, transparent); animation: glow-in .8s ease-out forwards, glow-pulse 1.2s ease-in-out .8s infinite; }
 .flip.on.tier-legendary .flip-inner, .flip.on.tier-epic .flip-inner { animation: pop .6s ease-out .3s; }
-@keyframes deal { from { opacity: 0; transform: translateY(-120px) scale(.5) rotate(-8deg); } to { opacity: 1; transform: none; } }
+@keyframes deal { from { opacity: 0; transform: translateY(-60px) scale(.5) rotate(-6deg); } to { opacity: 1; transform: none; } }
 @keyframes glow-in { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1.05); } }
 @keyframes glow-pulse { 50% { opacity: .55; } }
 @keyframes pop { 50% { scale: 1.08; } }
-@media (prefers-reduced-motion: reduce) { .pack, .pack-face, .flip, .flip-inner, .flip::after { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .pack, .flip, .flip-inner, .flip::after { animation: none !important; transition: none !important; } }

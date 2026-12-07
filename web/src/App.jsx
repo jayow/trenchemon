@@ -175,31 +175,73 @@ export function CardBack() {
 
 const TIER_POWER = { common: 0, uncommon: 1, rare: 2, epic: 3, legendary: 4 }
 const REDUCED = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-// Zigzag tear line across the top of the pack, as clip-path points (top piece and body share it).
-const TEAR = Array.from({ length: 13 }, (_, i) => [i * (100 / 12), 15 + (i % 2 ? 3 : -2) + ((i * 37) % 5) / 2])
-const tearTop = `polygon(0 0, 100% 0, ${[...TEAR].reverse().map(([x, y]) => `${x}% ${y}%`).join(', ')})`
-const tearBody = `polygon(${TEAR.map(([x, y]) => `${x}% ${y}%`).join(', ')}, 100% 100%, 0 100%)`
-
-function PackFace({ count }) {
+// Tear line just under the top crimp: small random zigzag, rising slightly to the right like a real hand tear.
+const TEAR_Y = 11
+const TEAR = Array.from({ length: 41 }, (_, i) => {
+  const x = i * 2.5
+  const y = TEAR_Y - x * 0.012 + Math.sin(i * 2.3) * 0.45 + Math.sin(i * 0.7) * 0.35
+  return [x, +y.toFixed(2)]
+})
+const TEAR_BODY = `polygon(${TEAR.map(([x, y]) => `${x}% ${y}%`).join(', ')}, 100% 100%, 0 100%)`
+const TEAR_EDGE = `polygon(${TEAR.map(([x, y]) => `${x}% ${y}%`).join(', ')}, ${[...TEAR].reverse().map(([x, y]) => `${x}% ${y + 1.4}%`).join(', ')})`
+// The torn strip is split into segments, each nested in the one to its right and hinged at their shared point,
+// so small rotations add up into a curl that runs from the left corner to the right, like peeling foil.
+const SEGS = 8
+const SEG_PTS = 40 / SEGS
+const segClip = (k) => {
+  const pts = TEAR.slice(k * SEG_PTS, (k + 1) * SEG_PTS + 1)
+  return `polygon(${pts[0][0]}% 0, ${pts.at(-1)[0]}% 0, ${[...pts].reverse().map(([x, y]) => `${x}% ${y}%`).join(', ')})`
+}
+function TearStrip({ k = SEGS - 1, peeled }) {
+  const hinge = TEAR[(k + 1) * SEG_PTS]
   return (
-    <div className="pack-face">
-      <img src="/brand/logo.webp" alt="" />
-      <b>Booster</b>
-      <span>{count} card{count === 1 ? '' : 's'}</span>
+    <div className={`tear-seg ${k < peeled ? 'on' : ''}`} style={{ '--k': k, transformOrigin: `${hinge[0]}% ${hinge[1]}%` }}>
+      <img src="/pack/pack.webp" alt="" draggable={false} style={{ clipPath: segClip(k) }} />
+      {k > 0 && <TearStrip k={k - 1} peeled={peeled} />}
     </div>
   )
 }
 
-// Pack opening: sealed pack, tap to rip the top off, cards deal out face down, then flip one by one.
+// Pack opening: tap the sealed pack, the top strip tears off from left to right, the cards peek up out of
+// the open pack, then they deal out face down and flip one by one with a rarity glow.
 function Reveal({ title, cards, rules, onClose }) {
   const [stage, setStage] = useState(REDUCED ? 'open' : 'sealed') // sealed > ripping > open
   const [shown, setShown] = useState(REDUCED ? cards.length : 0)
   const best = Math.max(...cards.map((c) => TIER_POWER[c.tier] ?? 0))
-  const rip = () => {
+  const [peeled, setPeeled] = useState(0)   // strip segments torn so far by a swipe
+  const drag = useRef(null)
+  const rip = (swiped) => {
     if (stage !== 'sealed') return
-    sfx.rip()
     setStage('ripping')
-    setTimeout(() => { sfx.whoosh(); setStage('open') }, 750)
+    if (!swiped) setTimeout(() => sfx.rip(), 120)
+    setTimeout(() => { sfx.whoosh(); setStage('open') }, 1900)
+  }
+  // Swipe across the pack to tear it, like a real pack (and Pokemon TCG Pocket): the tear follows the finger.
+  const onDown = (e) => {
+    if (stage !== 'sealed') return
+    const r = e.currentTarget.querySelector('.pack').getBoundingClientRect()
+    drag.current = { left: r.left, width: r.width, x0: e.clientX, moved: false }
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+  }
+  const onMove = (e) => {
+    const d = drag.current
+    if (!d || stage !== 'sealed') return
+    if (Math.abs(e.clientX - d.x0) > 6) d.moved = true
+    const n = Math.max(0, Math.min(SEGS, Math.floor(((e.clientX - d.left) / d.width) * SEGS + 0.5)))
+    if (n > peeled) {
+      sfx.tear()
+      navigator.vibrate?.(8)
+      setPeeled(n)
+      if (n >= SEGS - 1) { drag.current = null; rip(true) }
+    }
+  }
+  const onUp = () => {
+    const d = drag.current
+    drag.current = null
+    if (stage !== 'sealed' || !d) return
+    if (!d.moved) rip(false)                       // a tap tears it for you
+    else if (peeled >= 3) { sfx.tear(); rip(true) } // let go past the middle: the tear finishes
+    else setPeeled(0)                              // barely started: the strip falls back
   }
   useEffect(() => {
     if (stage !== 'open' || shown >= cards.length) return
@@ -216,13 +258,14 @@ function Reveal({ title, cards, rules, onClose }) {
       <div className="modal-box reveal" onClick={(e) => e.stopPropagation()}>
         <h2>{title}</h2>
         {stage !== 'open' ? (
-          <div className={`pack-stage ${stage} best-${best}`} onClick={rip}>
+          <div className={`pack-stage ${stage} best-${best} ${peeled ? 'tearing' : ''}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}>
             <div className="pack">
-              <div className="pack-piece body" style={{ clipPath: tearBody }}><PackFace count={cards.length} /></div>
-              <div className="pack-piece top" style={{ clipPath: tearTop }}><PackFace count={cards.length} /></div>
+              <div className="pack-peek"><CardBack /></div>
+              <img className="pack-piece body" style={{ clipPath: TEAR_BODY }} src="/pack/pack.webp" alt="Sealed booster pack" />
+              <div className="pack-edge" style={{ clipPath: TEAR_EDGE }} />
+              <div className="pack-piece top"><TearStrip peeled={peeled} /></div>
             </div>
-            <div className="pack-burst" />
-            {stage === 'sealed' && <p className="pack-hint">Tap to rip it open</p>}
+            {stage === 'sealed' && <p className="pack-hint">Swipe across the top to rip it open</p>}
           </div>
         ) : (
           <div className="grid reveal-grid" onClick={() => !done && setShown(cards.length)}>
