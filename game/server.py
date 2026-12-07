@@ -438,11 +438,11 @@ async def _safe(pid, coro):
 
 # ---------- web app ----------
 
-DIST = ROOT / "web" / "dist"
+DIST = (ROOT / "web" / "dist").resolve()
 if DIST.exists():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
 
     @app.api_route("/{path:path}", methods=["GET", "HEAD"])
     async def spa(path: str):
-        f = DIST / path
-        return FileResponse(f if path and f.is_file() else DIST / "index.html")
+        f = (DIST / path).resolve()  # resolve "..", then refuse anything outside web/dist
+        return FileResponse(f if path and f.is_relative_to(DIST) and f.is_file() else DIST / "index.html")
