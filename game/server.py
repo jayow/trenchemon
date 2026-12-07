@@ -36,7 +36,7 @@ PRIVY_APP_ID = os.environ.get("PRIVY_APP_ID", "")
 PRIVY_APP_SECRET = os.environ.get("PRIVY_APP_SECRET", "")
 DEV_LOGIN = os.environ.get("DEV_LOGIN") == "1"
 
-app = FastAPI(title="Trenchemon")
+app = FastAPI(title="Trenchemon", docs_url=None, redoc_url=None, openapi_url=None)  # no public API docs
 con = connect()
 economy.seed_campaigns(con, "2026-12-01 00:00:00", "2027-01-31 00:00:00")
 
@@ -67,9 +67,39 @@ async def _blockhash_loop():
         await asyncio.sleep(5)
 
 
+BACKUP_DIR = ROOT / "data" / "backups"
+BACKUP_KEEP = 7
+
+
+def _snapshot():
+    """Copy game.sqlite to data/backups/game-DAY.sqlite (SQLite's online backup, safe while the game runs); keep 7."""
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    out = BACKUP_DIR / f"game-{today()}.sqlite"
+    if out.exists():
+        return
+    import sqlite3
+    dst = sqlite3.connect(out)
+    with dst:
+        con.backup(dst, name="main")
+    dst.close()
+    for old in sorted(BACKUP_DIR.glob("game-*.sqlite"))[:-BACKUP_KEEP]:
+        old.unlink()
+    print(f"backup: wrote {out.name}", flush=True)
+
+
+async def _backup_loop():
+    while True:
+        try:
+            _snapshot()
+        except Exception as e:
+            print(f"backup failed: {e!r}", flush=True)
+        await asyncio.sleep(60 * 60)
+
+
 @app.on_event("startup")
 async def _start_background_jobs():
     asyncio.create_task(_blockhash_loop())
+    asyncio.create_task(_backup_loop())
     if DAILY_JOB:
         asyncio.create_task(_daily_loop())
 
@@ -90,11 +120,42 @@ async def server_error(_, e):
 
 
 SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
-                    "Referrer-Policy": "strict-origin-when-cross-origin"}
+                    "Referrer-Policy": "strict-origin-when-cross-origin",
+                    "Strict-Transport-Security": "max-age=31536000"}
+
+# Per-IP limit on API calls: a player makes a few a minute, so 120 a minute only stops floods.
+API_PER_MINUTE = 120
+_hits = {}   # ip -> (window start, count)
+
+
+_ip_source_logged = False
+
+
+def _client_ip(request):
+    """Railway's edge puts the caller's address in X-Real-IP (and replaces any copy a client sends);
+    locally there is no proxy."""
+    global _ip_source_logged
+    real = request.headers.get("x-real-ip")
+    if not _ip_source_logged:
+        _ip_source_logged = True
+        print(f"rate limit: client IP from {'X-Real-IP' if real else 'the socket (no X-Real-IP header)'}", flush=True)
+    return real or (request.client.host if request.client else "?")
 
 
 @app.middleware("http")
 async def security_headers(request, call_next):
+    if request.url.path.startswith("/api/"):
+        now, ip = time.monotonic(), _client_ip(request)
+        start, n = _hits.get(ip, (now, 0))
+        if now - start >= 60:
+            start, n = now, 0
+            if len(_hits) > 10_000:   # forget old windows so the table stays small
+                for k in [k for k, (t, _) in _hits.items() if now - t >= 60]:
+                    del _hits[k]
+        _hits[ip] = (start, n + 1)
+        if n + 1 > API_PER_MINUTE:
+            return JSONResponse({"error": "too many requests, slow down"}, status_code=429,
+                                headers={"Retry-After": str(int(60 - (now - start)) + 1), **SECURITY_HEADERS})
     res = await call_next(request)
     for k, v in SECURITY_HEADERS.items():
         res.headers.setdefault(k, v)
