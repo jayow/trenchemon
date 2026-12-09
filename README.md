@@ -4,7 +4,7 @@
 
 **Live app:** https://trenchemon.hanyon.app
 
-**Demo video:** (link added at submission)
+**Demo video:** https://x.com/playtrenchemon/status/2130619458448453895
 
 Built for the Long Tail hackathon by CoinGecko API and Superteam, Consumer Apps track. All of it was built from 1 Dec 2026 onwards.
 
